@@ -24,14 +24,14 @@ pub struct Variant {
 
 macro_rules! variant {
     ($id:literal, $label:expr) => {
-        Variant { id: $id, label: $label, ico: include_bytes!(concat!("../assets/icon/variants/", $id, ".ico")), badge: include_bytes!(concat!("../site/badge/", $id, ".png")) }
+        Variant { id: $id, label: $label, ico: include_bytes!(concat!("../assets/icon/variants/", $id, ".ico")), badge: include_bytes!(concat!("../site/public/badge/", $id, ".png")) }
     };
 }
 
 pub const CLASSIC: &str = "classic";
 
 pub static ALL: &[Variant] = &[
-    Variant { id: CLASSIC, label: || crate::tr!("settings-app-icon-classic"), ico: include_bytes!("../assets/icon/icon.ico"), badge: include_bytes!("../site/badge/classic.png") },
+    Variant { id: CLASSIC, label: || crate::tr!("settings-app-icon-classic"), ico: include_bytes!("../assets/icon/icon.ico"), badge: include_bytes!("../site/public/badge/classic.png") },
     variant!("official", || "YT Music"),
     variant!("smilering", || crate::tr!("settings-app-icon-smile-ring")),
     variant!("gear", || crate::tr!("settings-app-icon-rust-gear")),
@@ -470,11 +470,11 @@ mod shortcuts {
     }
 
     /// The Start menu folder and shortcut from before the app was renamed.
-    const OLD_NAME: &str = "ytm-rs";
-    const OLD_LNK: &str = "ytm-rs.lnk";
+    const OLD_NAME: &str = "ndhvplay";
+    const OLD_LNK: &str = "ndhvplay.lnk";
 
     /// The comment on the Start menu copies [`per_user_copies`] makes, so it knows its own.
-    const COPY_MARK: &str = "ytm-rs (a copy for this user's app icon)";
+    const COPY_MARK: &str = "ndhvplay (a copy for this user's app icon)";
 
     /// Whether `own` is a copy [`per_user_copies`] made of a shortcut with `args`. Older
     /// versions left no mark: theirs have no comment and one of the app's icons, from an
@@ -656,8 +656,8 @@ mod shortcuts {
             let (user, common) = (dir.join("user"), dir.join("common"));
             let (exe, icon) = (std::env::current_exe().unwrap(), dir.join("wave.ico"));
             std::fs::write(&icon, b"icon").unwrap();
-            let shared = common.join("ytm-rs").join("ytm-rs.lnk");
-            let own = user.join("ytm-rs").join("ytm-rs.lnk");
+            let shared = common.join("ndhvplay").join("ndhvplay.lnk");
+            let own = user.join("ndhvplay").join("ndhvplay.lnk");
             make_link(&shared, &exe);
 
             let mut changed = Vec::new();
@@ -684,8 +684,8 @@ mod shortcuts {
             let (user, common) = (dir.join("user"), dir.join("common"));
             let (exe, wave) = (std::env::current_exe().unwrap(), dir.join("wave.ico"));
             std::fs::write(&wave, b"icon").unwrap();
-            let shared = common.join("ytm-rs").join("ytm-rs.lnk");
-            let own = user.join("ytm-rs").join("ytm-rs.lnk");
+            let shared = common.join("ndhvplay").join("ndhvplay.lnk");
+            let own = user.join("ndhvplay").join("ndhvplay.lnk");
             // Installed for all users by someone who picked another icon.
             make_link_showing(&shared, &exe, Some(&wave));
 
@@ -720,8 +720,8 @@ mod shortcuts {
             let (user, common) = (dir.join("user"), dir.join("common"));
             let (exe, wave) = (std::env::current_exe().unwrap(), dir.join("wave.ico"));
             std::fs::write(&wave, b"icon").unwrap();
-            let shared = common.join("ytm-rs").join("ytm-rs.lnk");
-            let own = user.join("ytm-rs").join("ytm-rs.lnk");
+            let shared = common.join("ndhvplay").join("ndhvplay.lnk");
+            let own = user.join("ndhvplay").join("ndhvplay.lnk");
             let made = [(Some("--flag"), None), (None, Some("My player")), (None, None), (Some("--flag"), Some(COPY_MARK))];
             for (args, description) in made {
                 make_link_with(&own, &exe, Some(&wave), args, description);
@@ -755,9 +755,9 @@ mod shortcuts {
             let (user, common) = (dir.join("user"), dir.join("common"));
             let (exe, wave) = (std::env::current_exe().unwrap(), dir.join("wave.ico"));
             std::fs::write(&wave, b"icon").unwrap();
-            let shared = common.join("Aeri").join("Aeri.lnk");
-            let own = user.join("Aeri").join("Aeri.lnk");
-            let old = user.join("ytm-rs").join("ytm-rs.lnk");
+            let shared = common.join("ndhvplay").join("ndhvplay.lnk");
+            let own = user.join("ndhvplay").join("ndhvplay.lnk");
+            let old = user.join("ndhvplay").join("ndhvplay.lnk");
             let run = || {
                 let mut changed = Vec::new();
                 per_user_copies(&user, &common, &exe, &wave, &mut changed);
@@ -783,7 +783,7 @@ mod shortcuts {
             assert!(run().is_empty());
 
             // Back on an older version and forward again: the old name in the new folder.
-            let beside = own.with_file_name("ytm-rs.lnk");
+            let beside = own.with_file_name("ndhvplay.lnk");
             make_link_with(&beside, &exe, Some(&wave), None, Some(COPY_MARK));
             assert_eq!(run(), std::slice::from_ref(&beside));
             assert!(!beside.exists() && shows_icon(&own, &exe, &wave));
@@ -802,8 +802,8 @@ mod shortcuts {
             let other = dir.join("other.ico");
             std::fs::write(&icon, b"icon").unwrap();
             std::fs::write(&other, b"not this exe").unwrap();
-            let own = user.join("ytm-rs").join("ytm-rs.lnk");
-            make_link(&common.join("ytm-rs").join("ytm-rs.lnk"), &exe);
+            let own = user.join("ndhvplay").join("ndhvplay.lnk");
+            make_link(&common.join("ndhvplay").join("ndhvplay.lnk"), &exe);
             make_link(&own, &other);
 
             let mut changed = Vec::new();
@@ -869,7 +869,7 @@ mod shortcuts {
 
 /// Linux: GNOME and KDE show the icon of the app's .desktop file, not the window's
 /// (a Wayland window has none), so the chosen icon goes there (#146): into the user's
-/// own ytm-rs.desktop, install.sh's, or else a copy of the system's (the .deb's, the
+/// own ndhvplay.desktop, install.sh's, or else a copy of the system's (the .deb's, the
 /// .rpm's, the Arch package's) that goes again for Classic. Only an entry that launches
 /// this exe. An update replaces only the binary, so what else install.sh's entry says is
 /// brought up to date here too (`up_to_date`).
@@ -879,15 +879,15 @@ mod desktop {
 
     use super::Variant;
 
-    const FILE: &str = "ytm-rs.desktop";
-    /// The icon the entry comes with: the theme's ytm-rs, the classic one.
-    const CLASSIC_ICON: &str = "ytm-rs";
+    const FILE: &str = "ndhvplay.desktop";
+    /// The icon the entry comes with: the theme's ndhvplay, the classic one.
+    const CLASSIC_ICON: &str = "ndhvplay";
     /// What install.sh's entry says the app's window is, which tells it from one the user made.
-    const WM_CLASS: &str = "ytm-rs";
+    const WM_CLASS: &str = "ndhvplay";
     /// What the entry called the app before it was renamed.
     const OLD_NAME: &str = "YT Music";
     /// Marks a copy of the system's entry as ours, so Classic removes it again.
-    const COPY: &str = "X-ytm-rs-Icon-Copy=true";
+    const COPY: &str = "X-ndhvplay-Icon-Copy=true";
 
     /// How many entries were changed (0 or 1).
     pub fn sync(v: &Variant, data_dir: &Path, launch: bool) -> anyhow::Result<usize> {
@@ -1055,7 +1055,7 @@ mod desktop {
                 in_main = t == "[Desktop Entry]";
                 out.push(line.to_owned());
             } else if in_main && old_name && key_is(line, "Name") {
-                out.push("Name=Aeri".to_owned());
+                out.push("Name=ndhvplay".to_owned());
             } else if in_main && key_is(line, "MimeType") {
                 out.push(types_line.clone());
             } else if in_main && types.is_none() && key_is(line, "Exec") {
@@ -1182,9 +1182,9 @@ mod desktop {
     mod tests {
         use super::*;
 
-        const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Aeri\nExec=EXE\nIcon=ytm-rs\nStartupWMClass=ytm-rs\nMimeType=x-scheme-handler/ytm-rs;x-scheme-handler/aeri;\n\n[Desktop Action x]\nIcon=other\n";
+        const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=ndhvplay\nExec=EXE\nIcon=ndhvplay\nStartupWMClass=ndhvplay\nMimeType=x-scheme-handler/ndhvplay;x-scheme-handler/ndhvplay;x-scheme-handler/ndhvplay;\n\n[Desktop Action x]\nIcon=other\n";
         /// The one install.sh wrote before the app was renamed.
-        const OLD_ENTRY: &str = "[Desktop Entry]\nType=Application\nName=YT Music\nExec=EXE\nIcon=ytm-rs\nStartupWMClass=ytm-rs\nMimeType=x-scheme-handler/ytm-rs;\n\n[Desktop Action x]\nIcon=other\n";
+        const OLD_ENTRY: &str = "[Desktop Entry]\nType=Application\nName=YT Music\nExec=EXE\nIcon=ndhvplay\nStartupWMClass=ndhvplay\nMimeType=x-scheme-handler/ndhvplay;\n\n[Desktop Action x]\nIcon=other\n";
 
         fn scratch(name: &str) -> PathBuf {
             let dir = std::env::temp_dir().join(format!("ytm-desktop-{name}-{}", std::process::id()));
@@ -1207,7 +1207,7 @@ mod desktop {
             assert_eq!(icon_line(&f), "Icon=/d/icons/wave.png");
             assert!(is_copy(&f) && f.ends_with("[Desktop Action x]\nIcon=other\n"));
             // Back again: as it was.
-            assert_eq!(with_icon(&f, "ytm-rs", false), ENTRY);
+            assert_eq!(with_icon(&f, "ndhvplay", false), ENTRY);
             assert_eq!(icon_line(&with_icon("[Desktop Entry]\nName=x\n", "a.png", false)), "Icon=a.png");
         }
 
@@ -1250,7 +1250,7 @@ mod desktop {
             let linked = apps.join("linked.desktop");
             let link_target = dir.join("linked.desktop");
             let exec = format!("env DESKTOPINTEGRATION=1 '{}' %u", image.display());
-            let original = ENTRY.replace("EXE", &exec).replace("Icon=ytm-rs", "Icon=/d/extracted.png");
+            let original = ENTRY.replace("EXE", &exec).replace("Icon=ndhvplay", "Icon=/d/extracted.png");
             std::fs::write(&launcher, &original).unwrap();
             std::fs::write(&unrelated, entry(&other)).unwrap();
             std::fs::write(&link_target, &original).unwrap();
@@ -1277,8 +1277,8 @@ mod desktop {
             assert_eq!(up_to_date(OLD_ENTRY), ENTRY);
             assert_eq!(up_to_date(ENTRY), ENTRY);
             // The first ones took no links at all.
-            let first = "[Desktop Entry]\nName=YT Music\nComment=c\nExec=/h/ytm-rs\nIcon=ytm-rs\nStartupWMClass=ytm-rs\n";
-            let now = "[Desktop Entry]\nName=Aeri\nComment=c\nExec=/h/ytm-rs %u\nMimeType=x-scheme-handler/aeri;x-scheme-handler/ytm-rs;\nIcon=ytm-rs\nStartupWMClass=ytm-rs\n";
+            let first = "[Desktop Entry]\nName=YT Music\nComment=c\nExec=/h/ndhvplay\nIcon=ndhvplay\nStartupWMClass=ndhvplay\n";
+            let now = "[Desktop Entry]\nName=ndhvplay\nComment=c\nExec=/h/ndhvplay %u\nMimeType=x-scheme-handler/ndhvplay;x-scheme-handler/ndhvplay;x-scheme-handler/ndhvplay;\nIcon=ndhvplay\nStartupWMClass=ndhvplay\n";
             assert_eq!(up_to_date(first), now);
             assert_eq!(up_to_date(now), now);
         }
@@ -1286,8 +1286,8 @@ mod desktop {
         /// An entry installed before the rename comes out as the one shipped now.
         #[test]
         fn an_old_entry_becomes_the_one_shipped_now() {
-            let shipped = include_str!("../linux/ytm-rs.desktop").replace("\r\n", "\n");
-            let old = shipped.replace("Name=Aeri\n", "Name=YT Music\n").replace("x-scheme-handler/aeri;", "");
+            let shipped = include_str!("../linux/ndhvplay.desktop").replace("\r\n", "\n");
+            let old = shipped.replace("Name=ndhvplay\n", "Name=YT Music\n").replace("x-scheme-handler/ndhvplay;", "").replace("x-scheme-handler/ndhvplay;", "");
             assert_ne!(old, shipped);
             assert_eq!(up_to_date(&old), shipped);
             assert_eq!(up_to_date(&shipped), shipped);
@@ -1296,13 +1296,13 @@ mod desktop {
         #[test]
         fn what_the_user_changed_in_the_entry_stays() {
             // Their name, icon, other types and lines, and the names of its actions.
-            let theirs = "# mine\n[Desktop Entry]\nName=Tunes\nName[de]=YT Music\nIcon=/d/icons/wave.png\nExec=env A=1 /h/ytm-rs %U\nStartupWMClass=ytm-rs\nMimeType=audio/ogg;x-scheme-handler/ytm-rs\nX-Own=1\n\n[Desktop Action x]\nName=YT Music\n";
-            assert_eq!(up_to_date(theirs), theirs.replace("handler/ytm-rs\n", "handler/ytm-rs;x-scheme-handler/aeri;\n"));
+            let theirs = "# mine\n[Desktop Entry]\nName=Tunes\nName[de]=YT Music\nIcon=/d/icons/wave.png\nExec=env A=1 /h/ndhvplay %U\nStartupWMClass=ndhvplay\nMimeType=audio/ogg;x-scheme-handler/ndhvplay\nX-Own=1\n\n[Desktop Action x]\nName=YT Music\n";
+            assert_eq!(up_to_date(theirs), theirs.replace("handler/ndhvplay\n", "handler/ndhvplay;x-scheme-handler/ndhvplay;x-scheme-handler/ndhvplay;\n"));
             // Nothing to change: not a byte of it, its last line's end too.
             let fine = ENTRY.trim_end();
             assert_eq!(up_to_date(fine), fine);
             // An entry that isn't from install.sh.
-            let other = OLD_ENTRY.replace("StartupWMClass=ytm-rs\n", "");
+            let other = OLD_ENTRY.replace("StartupWMClass=ndhvplay\n", "");
             assert_eq!(up_to_date(&other), other);
         }
 
@@ -1321,7 +1321,7 @@ mod desktop {
             assert_eq!(std::fs::read_to_string(&file).unwrap(), with_icon(&entry(&exe), "/mine.png", false));
             assert!(!refresh_at(&user, &exe).unwrap());
             // Neither another copy of the app's, nor a copy of the system's.
-            let other = dir.join("ytm-rs");
+            let other = dir.join("ndhvplay");
             std::fs::write(&other, b"not this exe").unwrap();
             for left in [old(&other), with_icon(&old(&exe), "/x.png", true)] {
                 std::fs::write(&file, &left).unwrap();
@@ -1375,7 +1375,7 @@ mod desktop {
         fn another_copy_of_the_apps_entry_is_left_alone() {
             let dir = scratch("other");
             let (user, system, exe) = (dir.join("user"), dir.join("system"), std::env::current_exe().unwrap());
-            let other = dir.join("ytm-rs");
+            let other = dir.join("ndhvplay");
             std::fs::write(&other, b"not this exe").unwrap();
             for d in [&user, &system] {
                 std::fs::create_dir_all(d).unwrap();
@@ -1414,7 +1414,7 @@ mod tests {
     fn the_installer_knows_every_icon() {
         let ids: Vec<_> = ALL.iter().filter(|v| v.id != CLASSIC).map(|v| v.id).collect();
         let list = format!("IconVariants = ',{},';", ids.join(","));
-        assert!(include_str!("../installer/ytm-rs.iss").contains(&list), "installer/ytm-rs.iss should have {list}");
+        assert!(include_str!("../installer/ndhvplay.iss").contains(&list), "installer/ndhvplay.iss should have {list}");
     }
 
     #[test]
@@ -1422,7 +1422,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ytm-appicon-file-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (app, data) = (dir.join("app"), dir.join("data"));
-        let (exe, v) = (app.join("ytm-rs.exe"), get("wave"));
+        let (exe, v) = (app.join("ndhvplay.exe"), get("wave"));
         // A portable copy: one in the data folder.
         assert_eq!(icon_file(v, &exe, &data).unwrap(), data.join("icons").join("wave.ico"));
         // The installer's, once it's there.

@@ -20,7 +20,9 @@ use crate::lyrics::{self, LyricsSet};
 use crate::model::{self, Card, Target, Thumb, Track, sized};
 use crate::stream::{self, Shared};
 use crate::innertube::Want;
-use crate::{innertube, jsc, webmusic, ytdlp, ytm, ytmapi};
+#[cfg(feature = "ytdlp")]
+use crate::ytdlp;
+use crate::{cancel, innertube, jsc, webmusic, ytm, ytmapi};
 
 #[derive(Default)]
 pub struct UnlikeVersions {
@@ -1416,8 +1418,10 @@ pub struct Backend {
     /// The user's sources being asked for the playing song, and for the next.
     lookups: Lookups,
     /// Videos that came with the audio's yt-dlp runs.
+    #[cfg(feature = "ytdlp")]
     listed: Arc<ListedVideos>,
     /// The audio's yt-dlp runs under way, and their answers of late (#1220).
+    #[cfg(feature = "ytdlp")]
     ytdlp_runs: Arc<YtDlpRuns<ResolvedStream>>,
     /// The song the latest prefetch was asked for, and the play asked for it since: how
     /// long a prefetch waits for yt-dlp's run (`prefetch`).
@@ -1445,8 +1449,11 @@ impl Backend {
             .build()?;
         std::fs::create_dir_all(&storage)?;
         let data_dir = storage;
-        ytdlp::remove_leftover_cookies(&data_dir);
-        ytdlp::remove_leftover_unpacked();
+        #[cfg(feature = "ytdlp")]
+        {
+            ytdlp::remove_leftover_cookies(&data_dir);
+            ytdlp::remove_leftover_unpacked();
+        }
         let http = crate::proxy::http();
         let lyrics = Arc::new(lyrics::Client::new(http.clone(), &data_dir));
         let translate = Arc::new(crate::translate::Client::new(http, &data_dir));
@@ -1457,7 +1464,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), music_premium: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), lookups: Default::default(), listed: Default::default(), ytdlp_runs: Default::default(), prefetch_for: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), music_premium: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), lookups: Default::default(), #[cfg(feature = "ytdlp")] listed: Default::default(), #[cfg(feature = "ytdlp")] ytdlp_runs: Default::default(), prefetch_for: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -1559,7 +1566,10 @@ impl Backend {
     async fn forget_signed_in(&self) {
         *self.premium.lock().await = Err(None);
         let profile = self.login_profile();
+        #[cfg(feature = "desktop")]
         let _ = tokio::task::spawn_blocking(move || crate::login::forget(&profile)).await;
+        #[cfg(not(feature = "desktop"))]
+        let _ = profile;
     }
 
     pub fn api(&self) -> Arc<ytmapi::Api> {
@@ -2118,34 +2128,42 @@ impl Backend {
                     None => return Ok(None),
                 },
                 Req::ExportPlaylist { id, title, format } => {
-                    let name = title.clone();
-                    let picked = tokio::task::spawn_blocking(move || format.pick_path(&name)).await?;
-                    if api.epoch() != epoch {
-                        return Ok(None);
+                    #[cfg(not(feature = "desktop"))]
+                    {
+                        let _ = (id, title, format);
+                        anyhow::bail!("playlist export file picker requires desktop feature");
                     }
-                    let Some(path) = picked? else {
-                        return Ok(None);
-                    };
-                    // Fetch the whole list even when the page is still filling or hiding rows.
-                    // Signed in as someone else meanwhile: neither this account's list nor
-                    // its error, nor the toast once saved, belongs to the other one.
-                    let playlist = crate::playlist_export::fetch(api, &id, me, epoch).await;
-                    if api.epoch() != epoch {
-                        return Ok(None);
+                    #[cfg(feature = "desktop")]
+                    {
+                        let name = title.clone();
+                        let picked = tokio::task::spawn_blocking(move || format.pick_path(&name)).await?;
+                        if api.epoch() != epoch {
+                            return Ok(None);
+                        }
+                        let Some(path) = picked? else {
+                            return Ok(None);
+                        };
+                        // Fetch the whole list even when the page is still filling or hiding rows.
+                        // Signed in as someone else meanwhile: neither this account's list nor
+                        // its error, nor the toast once saved, belongs to the other one.
+                        let playlist = crate::playlist_export::fetch(api, &id, me, epoch).await;
+                        if api.epoch() != epoch {
+                            return Ok(None);
+                        }
+                        let mut playlist = playlist?;
+                        if playlist.title.is_empty() {
+                            playlist.title = title;
+                        }
+                        let saved = tokio::task::spawn_blocking(move || {
+                            format.save(&path, &playlist)?;
+                            Ok::<_, anyhow::Error>((playlist.title, path))
+                        }).await?;
+                        if api.epoch() != epoch {
+                            return Ok(None);
+                        }
+                        let (title, path) = saved?;
+                        Resp::PlaylistExported { title, path }
                     }
-                    let mut playlist = playlist?;
-                    if playlist.title.is_empty() {
-                        playlist.title = title;
-                    }
-                    let saved = tokio::task::spawn_blocking(move || {
-                        format.save(&path, &playlist)?;
-                        Ok::<_, anyhow::Error>((playlist.title, path))
-                    }).await?;
-                    if api.epoch() != epoch {
-                        return Ok(None);
-                    }
-                    let (title, path) = saved?;
-                    Resp::PlaylistExported { title, path }
                 }
                 Req::Play { video_id, generation, at, report, song_of, song, ask } => match self.start_playback(&video_id, song_of.as_ref(), song.map(|t| *t), ask, Play { generation, at, report }).await {
                     Ok(()) => return Ok(None),
@@ -2599,6 +2617,7 @@ impl Backend {
         static LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let ticket = LATEST.fetch_add(1, Ordering::Relaxed) + 1;
         *self.prefetch_for.lock().unwrap() = PrefetchFor { listed: video_id.clone(), played: None };
+        #[cfg(feature = "ytdlp")]
         let listed = video_id.clone();
         // Taken before anything is waited for: a jam, a quality change or another account
         // or channel meanwhile makes what's opened stale.
@@ -2644,19 +2663,24 @@ impl Backend {
         // its answer is kept for the prefetch asked then, or the play. Until the song's own
         // play is asked: that waits for the run from then on, and a skip past it ends it.
         // (The user's sources are asked for as long as before: `moot`.)
-        let want = {
-            let (this, from, song, of) = (self.clone(), (asked.epoch, asked.settings), video_id.clone(), listed.clone());
-            let that = self.clone();
-            YtDlpWant {
-                unwanted: Arc::new(move || {
-                    let now = this.asked_as();
-                    let wanted = this.prefetch_for.lock().unwrap().wants(&of);
-                    (now.epoch, now.settings) != from || !wanted || this.prefetched.lock().unwrap().as_ref().is_some_and(|(id, _)| *id == song)
-                }),
-                handing_off: Arc::new(move || that.prefetch_for.lock().unwrap().handing_off(&listed, that.audio.status.wanted_gen.load(Ordering::Relaxed))),
-            }
+        #[cfg(feature = "ytdlp")]
+        let found = {
+            let want = {
+                let (this, from, song, of) = (self.clone(), (asked.epoch, asked.settings), video_id.clone(), listed.clone());
+                let that = self.clone();
+                YtDlpWant {
+                    unwanted: Arc::new(move || {
+                        let now = this.asked_as();
+                        let wanted = this.prefetch_for.lock().unwrap().wants(&of);
+                        (now.epoch, now.settings) != from || !wanted || this.prefetched.lock().unwrap().as_ref().is_some_and(|(id, _)| *id == song)
+                    }),
+                    handing_off: Arc::new(move || that.prefetch_for.lock().unwrap().handing_off(&listed, that.audio.status.wanted_gen.load(Ordering::Relaxed))),
+                }
+            };
+            PREFETCH_WANT.scope(want, self.find_stream(&video_id, ask.map(|song| Ask { song, turn: SourceTurn::Next, held: Held::default() }), &moot)).await
         };
-        let found = PREFETCH_WANT.scope(want, self.find_stream(&video_id, ask.map(|song| Ask { song, turn: SourceTurn::Next, held: Held::default() }), &moot)).await;
+        #[cfg(not(feature = "ytdlp"))]
+        let found = self.find_stream(&video_id, ask.map(|song| Ask { song, turn: SourceTurn::Next, held: Held::default() }), &moot).await;
         if !matches!(found, Ok(Found::Own(_)))
             && let Some(s) = playing
         {
@@ -2710,6 +2734,7 @@ impl Backend {
     /// account (Premium's, say), and stops. It's fetched again when due.
     fn account_changed(&self) {
         drop_prefetch(&self.prefetched);
+        #[cfg(feature = "ytdlp")]
         self.ytdlp_runs.clear();
     }
 
@@ -2957,7 +2982,10 @@ impl Backend {
         // cookies, and opening it again would show Google the old ones, which it treats
         // as stolen and signs the session out. Keep only the app's copy.
         let profile = self.login_profile();
+        #[cfg(feature = "desktop")]
         let _ = tokio::task::spawn_blocking(move || crate::login::forget(&profile)).await;
+        #[cfg(not(feature = "desktop"))]
+        let _ = profile;
         Ok(())
     }
 
@@ -3481,14 +3509,14 @@ impl Backend {
     /// `cancel`: the play or prefetch it's for is moot, so a wait for the stream ends.
     /// `ask`: the song as the user's own sources are asked for it, `None` for what they
     /// aren't (`sources::song`; a hook preview, which is a few seconds of it).
-    async fn open_stream(&self, video_id: &str, ask: Option<Ask>, prefetch: bool, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<Arc<Shared>> {
+    async fn open_stream(&self, video_id: &str, ask: Option<Ask>, prefetch: bool, cancel: cancel::Cancel<'_>) -> anyhow::Result<Arc<Shared>> {
         let found = self.find_stream(video_id, ask, cancel).await?;
         Ok(self.start_stream(video_id, found, prefetch))
     }
 
     /// The saved download, the song at one of the user's own sources, the copy kept on
     /// disk, or a stream URL to download from (`places`).
-    async fn find_stream(&self, video_id: &str, ask: Option<Ask>, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<Found> {
+    async fn find_stream(&self, video_id: &str, ask: Option<Ask>, cancel: cancel::Cancel<'_>) -> anyhow::Result<Found> {
         // (A source whose file of it stopped, or wasn't it, lately is passed over in `open_from_sources`.)
         let ask = ask.filter(|_| crate::sources::enabled());
         for place in places(ask.is_some(), self.audio_cache.load(Ordering::Relaxed) > 0) {
@@ -3506,7 +3534,7 @@ impl Backend {
                     // Skipped while a source was asked: nothing of YouTube's is opened
                     // for a song that's no longer wanted.
                     if cancel() {
-                        return Err(ytdlp::Cancelled.into());
+                        return Err(cancel::Cancelled.into());
                     }
                 }
                 Place::Kept => {
@@ -3518,6 +3546,7 @@ impl Backend {
                     }
                 }
                 Place::YouTube => {
+                    #[cfg(feature = "ytdlp")]
                     let _looking = self.listed.looking(video_id);
                     let (source, s) = self.resolve(video_id, Want::Play, cancel).await?;
                     return Ok(Found::Url(source, s));
@@ -3532,7 +3561,7 @@ impl Backend {
     /// is one (`lookups`). `None`, without a word, when none has it, or the play it's for is
     /// moot (`cancel`); and when that won't wait any longer (`SourceTurn`), in which case
     /// the lookup goes on behind it (`switch_later`).
-    async fn open_from_sources(&self, video_id: &str, ask: Option<&Ask>, cancel: ytdlp::Cancel<'_>) -> Option<Arc<Shared>> {
+    async fn open_from_sources(&self, video_id: &str, ask: Option<&Ask>, cancel: cancel::Cancel<'_>) -> Option<Arc<Shared>> {
         use crate::sources;
         let find = |song: sources::Song, id: String, skip: Skip| async move { sources::find_but(&song.title, &song.artists, song.duration, sources::Purpose::Play, skip, Some(&id)).await };
         look_up(&self.lookups, &self.refusals, video_id, ask?, &sources::changes, cancel, find, sources::left).await
@@ -3584,8 +3613,11 @@ impl Backend {
         // Opened again, it's looked up afresh: not from a yt-dlp answer that failed. Forgotten
         // as any URL source's stream fails, not only yt-dlp's (the song's answers go then
         // too), before the reader hears of it and reopens it.
-        let (runs, id) = (self.ytdlp_runs.clone(), video_id.to_owned());
-        shared.on_failed(move || runs.forget(&id));
+        #[cfg(feature = "ytdlp")]
+        {
+            let (runs, id) = (self.ytdlp_runs.clone(), video_id.to_owned());
+            shared.on_failed(move || runs.forget(&id));
+        }
         let refresh = Some(self.refresher(source, video_id, &s));
         let (this, buffer, id) = (self.clone(), shared.clone(), video_id.to_owned());
         // A Clear cache from here on means this stream isn't kept.
@@ -3627,10 +3659,13 @@ impl Backend {
     /// Should `source`'s stream be refused for good (HTTP 403s past its URL refreshes), the
     /// song is opened from the next source in line for a while, not this one again.
     fn note_refusal(&self, shared: &Shared, source: Source, video_id: &str) {
-        let (refusals, hls, id, runs) = (self.refusals.clone(), self.visionos_hls.clone(), video_id.to_owned(), self.ytdlp_runs.clone());
+        let (refusals, hls, id) = (self.refusals.clone(), self.visionos_hls.clone(), video_id.to_owned());
+        #[cfg(feature = "ytdlp")]
+        let runs = self.ytdlp_runs.clone();
         shared.on_refused(move || {
             log::warn!("{id}: {source:?} refused its stream; trying the next source from now on");
             // Nor is a yt-dlp answer for it reused.
+            #[cfg(feature = "ytdlp")]
             runs.forget(&id);
             // visionOS's HLS, next in line, goes before its file once the song reopens.
             if source == Source::VisionOs && !hls.swap(true, Ordering::Relaxed) {
@@ -3659,6 +3694,7 @@ impl Backend {
             Box::pin(async move {
                 let want = if opus { Want::Opus } else { Want::Aac };
                 // A fresh one: not the yt-dlp answer that was refused.
+                #[cfg(feature = "ytdlp")]
                 this.ytdlp_runs.forget(&id);
                 let s = this.resolve_from(source, &id, want, &|| false).await?;
                 // The buffer is laid out for the format it started with.
@@ -3681,11 +3717,15 @@ impl Backend {
     /// client to fetch it with. On this runtime:
     /// the video's own only runs while its thread waits on it, and a connection of the
     /// app's made there would stall for everything else sharing it.
+    #[cfg(feature = "desktop")]
     pub fn video_refresher(&self, video_id: String, max_height: u32) -> crate::video::Refresh {
         let this = self.clone();
         Box::new(move |refused| {
             // Or the same URL would come back.
+            #[cfg(feature = "ytdlp")]
             this.listed.forget_refused(&video_id, refused);
+            #[cfg(not(feature = "ytdlp"))]
+            let _ = refused;
             let (backend, id) = (this.clone(), video_id.clone());
             this.rt.spawn(async move {
                 // Never canceled from here: the player ends this whole task when it stops.
@@ -3703,7 +3743,7 @@ impl Backend {
     /// `folder`: the album's or playlist's own it goes in.
     /// `stopped`: whether it's wanted no more. Only a wait for one of the user's sources
     /// ends for that, with `Stopped`; past it, the download goes through.
-    async fn download(&self, t: &Track, for_video: Option<String>, behind_player: bool, folder: Option<crate::downloads::ListFolder>, stopped: ytdlp::Cancel<'_>) -> anyhow::Result<(PathBuf, bool)> {
+    async fn download(&self, t: &Track, for_video: Option<String>, behind_player: bool, folder: Option<crate::downloads::ListFolder>, stopped: cancel::Cancel<'_>) -> anyhow::Result<(PathBuf, bool)> {
         // One save of a song at a time: one on its way already, this waits and takes its file.
         let _saving = loop {
             if self.batch.lock().unwrap().saving.insert(t.id.clone()) {
@@ -3788,7 +3828,7 @@ impl Backend {
     /// memory, and this goes to disk as it comes.
     /// `stopped`: the download isn't wanted any more, which ends its waiting for a
     /// source (`download_from`).
-    async fn download_own(&self, t: &Track, format: crate::downloads::FileFormat, for_video: &Option<String>, folder: &Option<crate::downloads::ListFolder>, stopped: ytdlp::Cancel<'_>) -> anyhow::Result<Option<PathBuf>> {
+    async fn download_own(&self, t: &Track, format: crate::downloads::FileFormat, for_video: &Option<String>, folder: &Option<crate::downloads::ListFolder>, stopped: cancel::Cancel<'_>) -> anyhow::Result<Option<PathBuf>> {
         use crate::sources;
         let Some(song) = own_download(sources::downloads() && sources::enabled(), t) else { return Ok(None) };
         // (Where that folder isn't the app's own to write to, the download is YouTube's.)
@@ -3995,7 +4035,7 @@ impl Backend {
     /// (`want` other than `Play`) takes the high quality stream whatever the setting, and
     /// waits for the solver it needs. Playback takes Opus where there is one (Premium's
     /// 774 at ~256 kbps, else 251); a download takes the format it's saved in.
-    async fn resolve(&self, video_id: &str, want: Want, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<(Source, ResolvedStream)> {
+    async fn resolve(&self, video_id: &str, want: Want, cancel: cancel::Cancel<'_>) -> anyhow::Result<(Source, ResolvedStream)> {
         let best = want != Want::Play;
         let hq = best || self.hq.load(Ordering::Relaxed);
         if best
@@ -4054,7 +4094,7 @@ impl Backend {
             if let Some(session) = self.api.account() {
                 match self.signed_in(&session, video_id, want, false, cancel).await {
                     Ok(found) => return Ok(found),
-                    Err(e) if e.is::<ytdlp::Cancelled>() => return Err(e),
+                    Err(e) if e.is::<cancel::Cancelled>() => return Err(e),
                     Err(e) => log::warn!("{video_id}: no signed-in player took it ({e:#}); trying iOS Producer"),
                 }
             }
@@ -4081,7 +4121,7 @@ impl Backend {
                             log::info!("{video_id}: visionOS said {e}; {:?} plays it", found.0);
                             return Ok(found);
                         }
-                        Err(web) if web.is::<ytdlp::Cancelled>() => return Err(web),
+                        Err(web) if web.is::<cancel::Cancelled>() => return Err(web),
                         Err(web) if web.downcast_ref::<innertube::Refused>().is_some() => {
                             log::info!("{video_id}: the signed-in web player says {web} too");
                         }
@@ -4108,7 +4148,13 @@ impl Backend {
 
     /// The moving picture of `video_id`, at most `max_height` tall: visionOS's, or yt-dlp's
     /// where the audio would go past visionOS too (so only signed in).
-    async fn video_stream(&self, video_id: &str, max_height: u32, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<innertube::VideoStream> {
+    #[cfg(not(feature = "desktop"))]
+    async fn video_stream(&self, _video_id: &str, _max_height: u32, _cancel: cancel::Cancel<'_>) -> anyhow::Result<innertube::VideoStream> {
+        anyhow::bail!("video decoding requires desktop feature")
+    }
+
+    #[cfg(feature = "desktop")]
+    async fn video_stream(&self, video_id: &str, max_height: u32, cancel: cancel::Cancel<'_>) -> anyhow::Result<innertube::VideoStream> {
         let vd = self.api.visitor_data(false).await?;
         let e = match innertube::video_stream(&self.http(), video_id, &vd, max_height.into()).await {
             Err(e) if self.api.account().is_some() && video_elsewhere(&e) => e,
@@ -4119,16 +4165,17 @@ impl Backend {
                 log::info!("video of {video_id}: visionOS said {e}; yt-dlp has it");
                 Ok(s)
             }
-            Err(other) if other.is::<ytdlp::Cancelled>() => Err(other),
+            Err(other) if other.is::<cancel::Cancelled>() => Err(other),
             Err(other) => Err(anyhow::anyhow!("{e:#}; yt-dlp: {other:#}")),
         }
     }
 
     /// The picture from yt-dlp: what its run for the audio listed, or a run of its own.
-    async fn ytdlp_video(&self, video_id: &str, max_height: u32, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<innertube::VideoStream> {
+    #[cfg(all(feature = "desktop", feature = "ytdlp"))]
+    async fn ytdlp_video(&self, video_id: &str, max_height: u32, cancel: cancel::Cancel<'_>) -> anyhow::Result<innertube::VideoStream> {
         // The audio's, usually under way now, lists the videos as well.
         if !self.listed.looked(video_id, cancel).await {
-            return Err(ytdlp::Cancelled.into());
+            return Err(cancel::Cancelled.into());
         }
         anyhow::ensure!(!self.refused(video_id, Source::YtDlp), "it refused this song's stream lately");
         let listed = || self.listed.get(video_id, self.asking_as(), std::time::SystemTime::now());
@@ -4146,11 +4193,11 @@ impl Backend {
             let ranges = async {
                 let http = self.http();
                 ytdlp::wait_for_file(&http, &url, &v.user_agent, v.available_at, cancel).await?;
-                unless(cancel, crate::video::fetch_ranges(&http, &mut url, &v.user_agent)).await.ok_or(ytdlp::Cancelled)?
+                unless(cancel, crate::video::fetch_ranges(&http, &mut url, &v.user_agent)).await.ok_or(cancel::Cancelled)?
             };
             // One that can't be fetched isn't offered again.
             let (init_end, index) = ranges.await.inspect_err(|e| {
-                if !e.is::<ytdlp::Cancelled>() {
+                if !e.is::<cancel::Cancelled>() {
                     self.listed.forget(video_id);
                 }
             })?;
@@ -4158,6 +4205,11 @@ impl Backend {
             anyhow::Ok(innertube::VideoStream { url, itag: v.itag, size: v.size, width: v.width, height: v.height, init_end, index, user_agent: v.user_agent, hls: None })
         };
         listed_or_run(listed().map(pick).transpose()?, run, open, cancel).await
+    }
+
+    #[cfg(all(feature = "desktop", not(feature = "ytdlp")))]
+    async fn ytdlp_video(&self, _video_id: &str, _max_height: u32, _cancel: cancel::Cancel<'_>) -> anyhow::Result<innertube::VideoStream> {
+        anyhow::bail!("yt-dlp is disabled in this build")
     }
 
     /// Who and where a URL is made for: the account and channel, and the proxy's exit.
@@ -4169,7 +4221,7 @@ impl Backend {
     /// episode plays from its feed, and a song it plays comes from it with Premium, else
     /// from yt-dlp (`signed_in_retry_source`). A video that's gone costs that one request,
     /// as it did before.
-    async fn signed_in_retry(&self, session: &webmusic::Session, video_id: &str, want: Want, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<(Source, ResolvedStream)> {
+    async fn signed_in_retry(&self, session: &webmusic::Session, video_id: &str, want: Want, cancel: cancel::Cancel<'_>) -> anyhow::Result<(Source, ResolvedStream)> {
         if !self.refused(video_id, Source::Feed)
             && let Some(feed) = session.feed(&self.http(), &self.jsc, video_id).await?
         {
@@ -4183,7 +4235,7 @@ impl Backend {
 
     /// A song visionOS can't play, from the signed-in players in turn (`signed_in_order`).
     /// `blocked`: visionOS ran into YouTube's bot check.
-    async fn signed_in(&self, session: &webmusic::Session, video_id: &str, want: Want, blocked: bool, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<(Source, ResolvedStream)> {
+    async fn signed_in(&self, session: &webmusic::Session, video_id: &str, want: Want, blocked: bool, cancel: cancel::Cancel<'_>) -> anyhow::Result<(Source, ResolvedStream)> {
         let premium = self.is_premium(session).await;
         // Downloads stay on the file stream: they're saved as the file it is.
         let safari = want == Want::Play && self.backup_stream.load(Ordering::Relaxed);
@@ -4201,7 +4253,7 @@ impl Backend {
             match self.resolve_from(source, video_id, want, cancel).await {
                 Ok(s) => return Ok((source, s)),
                 // Skipped while it waited: no next source.
-                Err(e) if e.is::<ytdlp::Cancelled>() => return Err(e),
+                Err(e) if e.is::<cancel::Cancelled>() => return Err(e),
                 Err(e) => {
                     log::warn!("{source:?} failed for {video_id} ({e:#})");
                     last = Some(e);
@@ -4233,7 +4285,9 @@ impl Backend {
 
     /// The stream `want` takes from `source`: Opus can come from visionOS (251), the web
     /// player (Premium's 774 too) or, for a download, yt-dlp (251); HLS is AAC.
-    async fn resolve_from(&self, source: Source, video_id: &str, want: Want, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<ResolvedStream> {
+    async fn resolve_from(&self, source: Source, video_id: &str, want: Want, cancel: cancel::Cancel<'_>) -> anyhow::Result<ResolvedStream> {
+        #[cfg(not(feature = "ytdlp"))]
+        let _ = cancel;
         use crate::quality::{Codec, Origin, StreamInfo};
         let plain = |s: innertube::Stream, ua: &str, origin: Origin| ResolvedStream {
             info: StreamInfo::new(if s.opus { Codec::Opus } else { Codec::Aac }, Some(s.itag), crate::quality::kbps(s.size, s.duration_ms, s.bitrate), origin),
@@ -4271,6 +4325,7 @@ impl Backend {
                 self.feed_stream(feed).await?
             }
             Source::Own => anyhow::bail!("the user's own sources aren't asked here"),
+            #[cfg(feature = "ytdlp")]
             Source::YtDlp | Source::YtDlpAfterBotCheck | Source::SafariHls => {
                 let format = match (source, want) {
                     (Source::SafariHls, _) => ytdlp::Format::SafariHls,
@@ -4283,18 +4338,21 @@ impl Backend {
                 let (this, id) = (self.clone(), video_id.to_owned());
                 // A prefetch waits for it as long as it wants the run (`PREFETCH_WANT`).
                 let prefetch = PREFETCH_WANT.try_with(YtDlpWant::clone).ok();
-                let (cancel, handing_off): (ytdlp::Cancel<'_>, _) = match &prefetch {
+                let (cancel, handing_off): (cancel::Cancel<'_>, _) = match &prefetch {
                     Some(want) => (&*want.unwanted, Some(want.handing_off.clone())),
                     None => (cancel, None),
                 };
                 self.ytdlp_runs.get(key, cancel, handing_off, move |unwanted| async move { this.run_ytdlp(&id, format, &*unwanted).await }).await?
             }
+            #[cfg(not(feature = "ytdlp"))]
+            Source::YtDlp | Source::YtDlpAfterBotCheck | Source::SafariHls => anyhow::bail!("yt-dlp is disabled in this build"),
         })
     }
 
     /// A yt-dlp run for `video_id`'s stream in `format`, and when its URL stops working
     /// (Unix time, s), if it says.
-    async fn run_ytdlp(&self, video_id: &str, format: ytdlp::Format, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<(ResolvedStream, Option<u64>)> {
+    #[cfg(feature = "ytdlp")]
+    async fn run_ytdlp(&self, video_id: &str, format: ytdlp::Format, cancel: cancel::Cancel<'_>) -> anyhow::Result<(ResolvedStream, Option<u64>)> {
         use crate::quality::{Codec, Origin, StreamInfo};
         let asking_as = self.asking_as();
         let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
@@ -4668,7 +4726,7 @@ async fn look_up<F: Future<Output = Option<crate::sources::Found>> + Send + 'sta
     video_id: &str,
     Ask { song, turn, held }: &Ask,
     changes: &(dyn Fn() -> u64 + Sync),
-    cancel: ytdlp::Cancel<'_>,
+    cancel: cancel::Cancel<'_>,
     find: impl Fn(crate::sources::Song, String, Skip) -> F + Send + Sync + 'static,
     others: impl Fn(Skip) -> usize + Send + Sync + 'static,
 ) -> Option<Arc<Shared>> {
@@ -4701,7 +4759,7 @@ async fn look_up<F: Future<Output = Option<crate::sources::Found>> + Send + 'sta
 }
 
 /// What `lookup` finds within `turn`, unless what it's for is moot before that (`cancel`).
-async fn in_its_turn(lookup: &Waiting, turn: SourceTurn, cancel: ytdlp::Cancel<'_>) -> Option<Arc<Shared>> {
+async fn in_its_turn(lookup: &Waiting, turn: SourceTurn, cancel: cancel::Cancel<'_>) -> Option<Arc<Shared>> {
     match turn {
         SourceTurn::Next => unless(cancel, lookup.over()).await?,
         SourceTurn::Play(until) | SourceTurn::Staged(until) => unless(cancel, tokio::time::timeout_at(until, lookup.over())).await?.ok()?,
@@ -4869,7 +4927,7 @@ fn own_download(asked: bool, t: &Track) -> Option<crate::sources::Song> {
 ///
 /// An error otherwise only for what's the disk's doing (`disk_error`), not the
 /// source's: the download from YouTube would fail the same.
-async fn download_from<K>(refusals: &Arc<Refusals>, video_id: &str, song: &crate::sources::Song, pool: &crate::sources::ForDownload, stopped: ytdlp::Cancel<'_>, keep: impl Fn(crate::sources::Found) -> K) -> anyhow::Result<Option<PathBuf>>
+async fn download_from<K>(refusals: &Arc<Refusals>, video_id: &str, song: &crate::sources::Song, pool: &crate::sources::ForDownload, stopped: cancel::Cancel<'_>, keep: impl Fn(crate::sources::Found) -> K) -> anyhow::Result<Option<PathBuf>>
 where
     K: Future<Output = anyhow::Result<PathBuf>>,
 {
@@ -5207,7 +5265,7 @@ fn play_without_sources(listed: &str, song: Option<Track>, generation: u64, at: 
 
 /// `task`'s answer, unless `cancel` says meanwhile that what it's for is moot (the song
 /// was skipped): then it's dropped, and whatever it was asking stops with it.
-async fn unless<T>(cancel: ytdlp::Cancel<'_>, task: impl Future<Output = T>) -> Option<T> {
+async fn unless<T>(cancel: cancel::Cancel<'_>, task: impl Future<Output = T>) -> Option<T> {
     tokio::pin!(task);
     loop {
         if cancel() {
@@ -5427,15 +5485,15 @@ async fn found_again(old: &crate::sources::Found, song: &crate::sources::Song) -
 /// the Safari HLS backup (`safari`: playback with the setting on) after a bot check, then
 /// yt-dlp. Those that refused the song's stream lately (`refused`) are passed over.
 fn signed_in_order(premium: bool, safari: bool, blocked: bool, refused: impl Fn(Source) -> bool) -> Vec<Source> {
-    let ytdlp = if blocked { Source::YtDlpAfterBotCheck } else { Source::YtDlp };
-    [premium.then_some(Source::WebMusic), (safari && blocked).then_some(Source::SafariHls), Some(ytdlp)].into_iter().flatten().filter(|&s| !refused(s)).collect()
+    let ytdlp = cfg!(feature = "ytdlp").then_some(if blocked { Source::YtDlpAfterBotCheck } else { Source::YtDlp });
+    [premium.then_some(Source::WebMusic), (cfg!(feature = "ytdlp") && safari && blocked).then_some(Source::SafariHls), ytdlp].into_iter().flatten().filter(|&s| !refused(s)).collect()
 }
 
 /// The one signed-in player `signed_in_retry` asks: Premium's web player, else yt-dlp.
 /// One that refused the song's stream lately (`refused`) is passed over, so an account
 /// taken to have Premium by mistake still gets yt-dlp. `None`: each one refused it.
 fn signed_in_retry_source(premium: bool, refused: impl Fn(Source) -> bool) -> Option<Source> {
-    [premium.then_some(Source::WebMusic), Some(Source::YtDlp)].into_iter().flatten().find(|&s| !refused(s))
+    [premium.then_some(Source::WebMusic), cfg!(feature = "ytdlp").then_some(Source::YtDlp)].into_iter().flatten().find(|&s| !refused(s))
 }
 
 /// Whether visionOS's file is out for a song: it refused the song's stream lately
@@ -5541,11 +5599,14 @@ impl Refusals {
 
 /// How long the videos a yt-dlp run listed are kept: enough for a song fetched ahead, or
 /// another quality.
+#[cfg(feature = "ytdlp")]
 const LISTED_KEPT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// What a listed video's URL must have left (s), to last the song.
+#[cfg(feature = "ytdlp")]
 const LISTED_LEFT: u64 = 3600;
 
+#[cfg(feature = "ytdlp")]
 struct Listing {
     video_id: String,
     /// `Backend::asking_as`: for anyone else, or from another address, the URLs are no use.
@@ -5554,6 +5615,7 @@ struct Listing {
     videos: Vec<ytdlp::Video>,
 }
 
+#[cfg(feature = "ytdlp")]
 impl Listing {
     fn fresh(&self, asked_as: (u64, u32), now: std::time::SystemTime) -> bool {
         let unix = now.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -5564,6 +5626,7 @@ impl Listing {
 
 /// The videos yt-dlp listed as it was asked for a song's audio, so showing the video
 /// doesn't take another run of it, seconds long.
+#[cfg(feature = "ytdlp")]
 #[derive(Default)]
 struct ListedVideos {
     lists: std::sync::Mutex<Vec<Listing>>,
@@ -5571,6 +5634,7 @@ struct ListedVideos {
     looking: std::sync::Mutex<Vec<(String, tokio::sync::watch::Receiver<()>)>>,
 }
 
+#[cfg(feature = "ytdlp")]
 impl ListedVideos {
     /// `video_id`'s stream is being looked for until what this returns is dropped.
     fn looking(&self, video_id: &str) -> tokio::sync::watch::Sender<()> {
@@ -5582,7 +5646,7 @@ impl ListedVideos {
     }
 
     /// Waits for the lookups of `video_id`'s stream under way. False when `cancel` ended it.
-    async fn looked(&self, video_id: &str, cancel: ytdlp::Cancel<'_>) -> bool {
+    async fn looked(&self, video_id: &str, cancel: cancel::Cancel<'_>) -> bool {
         let under_way: Vec<_> = self.looking.lock().unwrap().iter().filter(|(id, _)| id == video_id).map(|(_, rx)| rx.clone()).collect();
         let over = async {
             for mut rx in under_way {
@@ -5617,10 +5681,11 @@ impl ListedVideos {
 
 /// Opens the video `listed` before, or else the one a `run` of yt-dlp gives: also when the
 /// listed one can't be opened, as its URL may have gone bad since.
-async fn listed_or_run<V, T, F: Future<Output = anyhow::Result<T>>>(listed: Option<V>, run: impl Future<Output = anyhow::Result<V>>, open: impl Fn(V) -> F, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<T> {
+#[cfg(feature = "ytdlp")]
+async fn listed_or_run<V, T, F: Future<Output = anyhow::Result<T>>>(listed: Option<V>, run: impl Future<Output = anyhow::Result<V>>, open: impl Fn(V) -> F, cancel: cancel::Cancel<'_>) -> anyhow::Result<T> {
     if let Some(v) = listed {
         match open(v).await {
-            Err(e) if !e.is::<ytdlp::Cancelled>() && !cancel() => log::info!("a video yt-dlp listed before can't be fetched, asking it again: {e:#}"),
+            Err(e) if !e.is::<cancel::Cancelled>() && !cancel() => log::info!("a video yt-dlp listed before can't be fetched, asking it again: {e:#}"),
             opened => return opened,
         }
     }
@@ -5629,15 +5694,19 @@ async fn listed_or_run<V, T, F: Future<Output = anyhow::Result<T>>>(listed: Opti
 
 /// How long before its URL's `expire` a yt-dlp run's answer stops being reused (s): the
 /// song still has to play from it.
+#[cfg(feature = "ytdlp")]
 const REUSE_MARGIN: u64 = 5 * 60;
 
 /// How long an answer whose URL says no `expire` is reused (s).
+#[cfg(feature = "ytdlp")]
 const REUSE_UNDATED: u64 = 30 * 60;
 
 /// The most yt-dlp answers kept for reuse.
+#[cfg(feature = "ytdlp")]
 const REUSE_MOST: usize = 8;
 
 /// What a yt-dlp run's answer is for: asked as anything else, yt-dlp is asked again.
+#[cfg(feature = "ytdlp")]
 #[derive(Clone, PartialEq)]
 struct RunKey {
     video_id: String,
@@ -5650,6 +5719,7 @@ struct RunKey {
     ytdlp: u64,
 }
 
+#[cfg(feature = "ytdlp")]
 struct Reusable<V> {
     key: RunKey,
     /// When its URL stops working (Unix time, s), if it says.
@@ -5660,6 +5730,7 @@ struct Reusable<V> {
 }
 
 /// Until when an answer whose URL `expires` then, got at `now`, is reused (Unix time, s).
+#[cfg(feature = "ytdlp")]
 fn reusable_until(expires: Option<u64>, now: u64) -> u64 {
     match expires {
         Some(at) => at.saturating_sub(REUSE_MARGIN),
@@ -5667,6 +5738,7 @@ fn reusable_until(expires: Option<u64>, now: u64) -> u64 {
     }
 }
 
+#[cfg(feature = "ytdlp")]
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
 }
@@ -5674,6 +5746,7 @@ fn unix_now() -> u64 {
 /// How long a yt-dlp run goes on with nobody waiting, when the last to stop was a prefetch
 /// whose song's play is asked (`YtDlpWant::handing_off`): the play waits for it a moment
 /// later, after its sources' head start, say. A play skipped past it ends it at once.
+#[cfg(feature = "ytdlp")]
 const HANDOFF_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The song the latest prefetch was asked for, and the play asked for it since (#1220).
@@ -5708,6 +5781,7 @@ impl PrefetchFor {
 
 /// How long a prefetch waits for its song's yt-dlp run, which can outlast the play it was
 /// asked during (`Backend::prefetch`).
+#[cfg(feature = "ytdlp")]
 #[derive(Clone)]
 struct YtDlpWant {
     unwanted: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -5715,6 +5789,7 @@ struct YtDlpWant {
     handing_off: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
+#[cfg(feature = "ytdlp")]
 tokio::task_local! {
     /// Set while a prefetch looks its song up: the yt-dlp run's wait goes by it, and the
     /// rest of the lookup by the prefetch's own `cancel`.
@@ -5722,6 +5797,7 @@ tokio::task_local! {
 }
 
 /// Who waits for a yt-dlp run. Once nobody does, it stops (`abandoned`), and isn't joined.
+#[cfg(feature = "ytdlp")]
 #[derive(Default)]
 struct RunWaiters {
     waiters: usize,
@@ -5732,6 +5808,7 @@ struct RunWaiters {
     abandoned: bool,
 }
 
+#[cfg(feature = "ytdlp")]
 impl RunWaiters {
     /// One more waits for it, unless it stopped.
     fn join(&mut self) -> bool {
@@ -5761,11 +5838,13 @@ impl RunWaiters {
 }
 
 /// A waiter of a run, which leaves it when dropped.
+#[cfg(feature = "ytdlp")]
 struct Leave {
     waiting: Arc<std::sync::Mutex<RunWaiters>>,
     handing_off: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
+#[cfg(feature = "ytdlp")]
 impl Drop for Leave {
     fn drop(&mut self) {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner()).leave(self.handing_off.take());
@@ -5774,8 +5853,10 @@ impl Drop for Leave {
 
 /// A run under way, which is no longer once its task ends, a panic included: it isn't
 /// joined after that.
+#[cfg(feature = "ytdlp")]
 struct Ended<V: Clone + Send + Sync + 'static>(Arc<YtDlpRuns<V>>, Arc<std::sync::Mutex<RunWaiters>>);
 
+#[cfg(feature = "ytdlp")]
 impl<V: Clone + Send + Sync + 'static> Drop for Ended<V> {
     fn drop(&mut self) {
         self.0.running.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| !Arc::ptr_eq(&r.waiting, &self.1));
@@ -5785,15 +5866,18 @@ impl<V: Clone + Send + Sync + 'static> Drop for Ended<V> {
 /// A yt-dlp run's failure, as each of its waiters gets it when more than one does. It reads
 /// as the run's error does: its message, then that error's causes as its own. (`unreachable`
 /// looks inside it for the top one.)
+#[cfg(feature = "ytdlp")]
 #[derive(Debug)]
 struct RunFailed(Arc<anyhow::Error>);
 
+#[cfg(feature = "ytdlp")]
 impl std::fmt::Display for RunFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
     }
 }
 
+#[cfg(feature = "ytdlp")]
 impl std::error::Error for RunFailed {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         self.0.source()
@@ -5801,8 +5885,10 @@ impl std::error::Error for RunFailed {
 }
 
 /// What a run's waiters get: `None` until it's done.
+#[cfg(feature = "ytdlp")]
 type RunDone<V> = tokio::sync::watch::Receiver<Option<Result<V, Arc<anyhow::Error>>>>;
 
+#[cfg(feature = "ytdlp")]
 struct Running<V> {
     key: RunKey,
     waiting: Arc<std::sync::Mutex<RunWaiters>>,
@@ -5817,17 +5903,20 @@ type Unwanted = Arc<dyn Fn() -> bool + Send + Sync>;
 /// that nothing else wants still stops at once. And an answer is reused while its URL lasts,
 /// also one that came after everyone stopped waiting: a song that stays next while others
 /// play isn't looked up again, seconds each time.
+#[cfg(feature = "ytdlp")]
 struct YtDlpRuns<V> {
     kept: std::sync::Mutex<Vec<Reusable<V>>>,
     running: std::sync::Mutex<Vec<Running<V>>>,
 }
 
+#[cfg(feature = "ytdlp")]
 impl<V> Default for YtDlpRuns<V> {
     fn default() -> Self {
         Self { kept: Default::default(), running: Default::default() }
     }
 }
 
+#[cfg(feature = "ytdlp")]
 impl<V: Clone + Send + Sync + 'static> YtDlpRuns<V> {
     /// The answer kept for `key`, and how long its URL has left (s).
     fn reused(&self, key: &RunKey, now: u64) -> Option<(V, u64)> {
@@ -5866,12 +5955,12 @@ impl<V: Clone + Send + Sync + 'static> YtDlpRuns<V> {
     /// started now, which is handed its `Cancel`. `cancel`: what it's for is moot, so this
     /// stops waiting for it; `handing_off`, asked then and on: for the song's play, which
     /// waits for it next (`RunWaiters::leave`).
-    async fn get<F>(self: &Arc<Self>, key: RunKey, cancel: ytdlp::Cancel<'_>, handing_off: Option<Arc<dyn Fn() -> bool + Send + Sync>>, run: impl FnOnce(Unwanted) -> F) -> anyhow::Result<V>
+    async fn get<F>(self: &Arc<Self>, key: RunKey, cancel: cancel::Cancel<'_>, handing_off: Option<Arc<dyn Fn() -> bool + Send + Sync>>, run: impl FnOnce(Unwanted) -> F) -> anyhow::Result<V>
     where
         F: Future<Output = anyhow::Result<(V, Option<u64>)>> + Send + 'static,
     {
         if cancel() {
-            return Err(ytdlp::Cancelled.into());
+            return Err(cancel::Cancelled.into());
         }
         let (waiting, mut done) = {
             let mut running = self.running.lock().unwrap();
@@ -5918,10 +6007,10 @@ impl<V: Clone + Send + Sync + 'static> YtDlpRuns<V> {
         // The last to hold the error gets it as it is.
         drop(done);
         match answer {
-            None => Err(ytdlp::Cancelled.into()),
+            None => Err(cancel::Cancelled.into()),
             Some(None) => Err(anyhow::anyhow!("yt-dlp's run ended without an answer")),
             Some(Some(Ok(value))) => Ok(value),
-            Some(Some(Err(e))) if e.is::<ytdlp::Cancelled>() => Err(ytdlp::Cancelled.into()),
+            Some(Some(Err(e))) if e.is::<cancel::Cancelled>() => Err(cancel::Cancelled.into()),
             Some(Some(Err(e))) => Err(Arc::try_unwrap(e).unwrap_or_else(|shared| RunFailed(shared).into())),
         }
     }
@@ -6065,6 +6154,7 @@ fn gone(e: &anyhow::Error) -> bool {
 /// counts that as connecting too, and its own error says more.
 fn unreachable(e: &anyhow::Error) -> bool {
     // A shared yt-dlp failure hides its top error from the chain: it's looked at whole.
+    #[cfg(feature = "ytdlp")]
     if let Some(shared) = e.chain().find_map(|c| c.downcast_ref::<RunFailed>()) {
         return unreachable(&shared.0);
     }
@@ -6117,7 +6207,7 @@ mod stream_settings_tests {
         let (hq, backup, music_premium) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
         let opened_for = StreamSettings::read(&hq, &backup, &music_premium);
         // (A folder with nothing saved: the list in use becomes an empty one.)
-        let dir = std::env::temp_dir().join(format!("ytm-rs-stream-settings-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ndhvplay-stream-settings-{}", std::process::id()));
         crate::sources::load(&dir);
         assert_ne!(StreamSettings::read(&hq, &backup, &music_premium), opened_for, "the list was put to use again");
     }
@@ -6882,11 +6972,11 @@ mod resolve_tests {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         // The play is skipped, but the prefetch still wants it.
         play_skipped.store(true, Ordering::Relaxed);
-        assert!(play.await.unwrap().unwrap_err().is::<ytdlp::Cancelled>());
+        assert!(play.await.unwrap().unwrap_err().is::<cancel::Cancelled>());
         assert!(!unwanted());
         // Nothing wants it now: it stops.
         prefetch_moot.store(true, Ordering::Relaxed);
-        assert!(prefetch.await.unwrap().unwrap_err().is::<ytdlp::Cancelled>());
+        assert!(prefetch.await.unwrap().unwrap_err().is::<cancel::Cancelled>());
         assert!(unwanted());
         // Stopped, it isn't joined: a request now starts another run.
         let (handed, mut unwanted_again) = tokio::sync::mpsc::unbounded_channel();
@@ -6978,7 +7068,7 @@ mod resolve_tests {
         // Its play is asked: the prefetch lets go before the play comes to wait for it.
         asked.1.store(2, Ordering::Relaxed);
         asked.0.lock().unwrap().play("p", 2);
-        assert!(prefetch.await.unwrap().unwrap_err().is::<ytdlp::Cancelled>());
+        assert!(prefetch.await.unwrap().unwrap_err().is::<cancel::Cancelled>());
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(!unwanted());
         let (_, never) = tokio::sync::oneshot::channel();
@@ -7003,7 +7093,7 @@ mod resolve_tests {
         let play = play_waits(&runs, fake_run(&started, handed.clone(), answer), &asked, 2);
         let first = unwanted.recv().await.unwrap();
         asked.1.store(3, Ordering::Relaxed);
-        assert!(play.await.unwrap().unwrap_err().is::<ytdlp::Cancelled>());
+        assert!(play.await.unwrap().unwrap_err().is::<cancel::Cancelled>());
         assert!(first());
 
         // Handed over by its prefetch first: the grace is over once the play waits.
@@ -7014,13 +7104,13 @@ mod resolve_tests {
         let second = unwanted.recv().await.unwrap();
         asked.1.store(2, Ordering::Relaxed);
         asked.0.lock().unwrap().play("p", 2);
-        assert!(prefetch.await.unwrap().unwrap_err().is::<ytdlp::Cancelled>());
+        assert!(prefetch.await.unwrap().unwrap_err().is::<cancel::Cancelled>());
         let (_, never) = tokio::sync::oneshot::channel();
         let play = play_waits(&runs, fake_run(&started, handed, never), &asked, 2);
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(waiters(&runs), 1);
         asked.1.store(3, Ordering::Relaxed);
-        assert!(play.await.unwrap().unwrap_err().is::<ytdlp::Cancelled>());
+        assert!(play.await.unwrap().unwrap_err().is::<cancel::Cancelled>());
         assert!(second());
         assert_eq!(started.load(Ordering::Relaxed), 2);
     }
@@ -7044,8 +7134,8 @@ mod resolve_tests {
         // until "q" starts, and nothing else waits for it.
         asked.1.store(3, Ordering::Relaxed);
         let start = tokio::time::Instant::now();
-        assert!(play.await.unwrap().unwrap_err().is::<ytdlp::Cancelled>());
-        assert!(prefetch.await.unwrap().unwrap_err().is::<ytdlp::Cancelled>());
+        assert!(play.await.unwrap().unwrap_err().is::<cancel::Cancelled>());
+        assert!(prefetch.await.unwrap().unwrap_err().is::<cancel::Cancelled>());
         assert!(unwanted());
         assert!(start.elapsed() < HANDOFF_GRACE);
         assert_eq!(started.load(Ordering::Relaxed), 1);
@@ -7064,7 +7154,7 @@ mod resolve_tests {
         let unwanted = unwanted.recv().await.unwrap();
         asked.1.store(2, Ordering::Relaxed);
         asked.0.lock().unwrap().play("p", 2);
-        assert!(prefetch.await.unwrap().unwrap_err().is::<ytdlp::Cancelled>());
+        assert!(prefetch.await.unwrap().unwrap_err().is::<cancel::Cancelled>());
         assert!(!unwanted());
         // On to "q": the grace ends with it, with no time gone by.
         asked.1.store(3, Ordering::Relaxed);
@@ -7782,7 +7872,7 @@ mod own_source_tests {
     #[test]
     fn a_prefetch_is_moot_once_the_account_or_settings_change() {
         use std::sync::atomic::{AtomicBool, AtomicU64};
-        let api = ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-prefetch-asked-as-test"));
+        let api = ytmapi::Api::new(&std::env::temp_dir().join("ndhvplay-prefetch-asked-as-test"));
         let (generation, hq, backup, music_premium) = (AtomicU64::new(1), AtomicBool::new(true), AtomicBool::new(false), AtomicBool::new(false));
         let asked = AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup, &music_premium));
         assert_eq!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup, &music_premium)), asked);
@@ -8389,7 +8479,7 @@ mod own_source_tests {
 
     /// A folder of this test's own for the files a download fetches.
     fn parts(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-own-download-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ndhvplay-own-download-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -8406,7 +8496,7 @@ mod own_source_tests {
     }
 
     /// `downloaded_as`, of a download that's wanted until `stopped` says it isn't.
-    async fn downloaded_unless(refusals: &Arc<Refusals>, dir: &std::path::Path, pool: &sources::ForDownload, id: &str, song: &Song, stopped: ytdlp::Cancel<'_>) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+    async fn downloaded_unless(refusals: &Arc<Refusals>, dir: &std::path::Path, pool: &sources::ForDownload, id: &str, song: &Song, stopped: cancel::Cancel<'_>) -> anyhow::Result<Option<(String, Vec<u8>)>> {
         std::fs::create_dir_all(dir).unwrap();
         let got = Arc::new(Mutex::new(None));
         let keep = |found: sources::Found| {
@@ -8857,11 +8947,11 @@ mod own_source_tests {
 
     /// `look_up` of "Blue Monday" as the app has it, for `turn`, among `list`; the lookup
     /// as it leaves it to go on (`Ask::held`) is let go.
-    async fn looked_up(lookups: &Lookups, refusals: &Arc<Refusals>, list: &[UserSource], changes: &AtomicUsize, turn: SourceTurn, cancel: ytdlp::Cancel<'_>) -> Option<Arc<Shared>> {
+    async fn looked_up(lookups: &Lookups, refusals: &Arc<Refusals>, list: &[UserSource], changes: &AtomicUsize, turn: SourceTurn, cancel: cancel::Cancel<'_>) -> Option<Arc<Shared>> {
         looked_up_held(lookups, refusals, list, changes, turn, cancel).await.0
     }
 
-    async fn looked_up_held(lookups: &Lookups, refusals: &Arc<Refusals>, list: &[UserSource], changes: &AtomicUsize, turn: SourceTurn, cancel: ytdlp::Cancel<'_>) -> (Option<Arc<Shared>>, Option<Waiting>) {
+    async fn looked_up_held(lookups: &Lookups, refusals: &Arc<Refusals>, list: &[UserSource], changes: &AtomicUsize, turn: SourceTurn, cancel: cancel::Cancel<'_>) -> (Option<Arc<Shared>>, Option<Waiting>) {
         let (a, b) = (list.to_vec(), list.to_vec());
         let find = move |song: Song, _, skip: Skip| {
             let list = a.clone();

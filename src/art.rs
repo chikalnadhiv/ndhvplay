@@ -12,7 +12,35 @@
 //! one, greyscale covers keep a greyscale palette, and both the accent lift and
 //! the tint pull are bounded.
 
+#[cfg(feature = "desktop")]
 use egui::Color32;
+
+#[cfg(not(feature = "desktop"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Color32([u8; 4]);
+
+#[cfg(not(feature = "desktop"))]
+impl Color32 {
+    pub const fn from_rgb(r: u8, g: u8, b: u8) -> Self {
+        Self([r, g, b, 255])
+    }
+
+    pub const fn from_gray(l: u8) -> Self {
+        Self([l, l, l, 255])
+    }
+
+    pub const fn r(self) -> u8 {
+        self.0[0]
+    }
+
+    pub const fn g(self) -> u8 {
+        self.0[1]
+    }
+
+    pub const fn b(self) -> u8 {
+        self.0[2]
+    }
+}
 
 pub const SIZE: u32 = 64;
 
@@ -109,6 +137,7 @@ fn process_small(small: &image::RgbImage) -> Art {
 /// tint and blur), sampled bilinearly so it stays cheap. The clip is stretched
 /// to the square sleeve as it plays (`Image::paint_at` with no uv), so the colours are
 /// read stretched the same way, not centre-cropped.
+#[cfg(feature = "desktop")]
 pub fn from_cover_frame(frame: &egui::ColorImage) -> Option<Art> {
     let ([w, h], n) = (frame.size, SIZE as usize);
     if w == 0 || h == 0 {
@@ -201,6 +230,7 @@ pub fn soften(art: &mut Art, passes: u32) {
 }
 
 /// A video frame as background art: sampled small and blurred, cheap enough a few times a second.
+#[cfg(feature = "desktop")]
 pub fn from_frame(frame: &egui::ColorImage) -> Option<Art> {
     let ([w, h], n) = (frame.size, SIZE as usize);
     if w == 0 || h == 0 {
@@ -488,7 +518,11 @@ pub fn idle() -> Art {
             rgba.extend_from_slice(&[r as u8, g as u8, b as u8, 255]);
         }
     }
-    Art { rgba, accent: crate::theme::RED, brightness: 0.0 }
+    #[cfg(feature = "desktop")]
+    let accent = crate::theme::RED;
+    #[cfg(not(feature = "desktop"))]
+    let accent = Color32::from_rgb(200, 50, 50);
+    Art { rgba, accent, brightness: 0.0 }
 }
 
 /// Below this, a background behind white text is left as the theme has it.

@@ -41,6 +41,7 @@ impl Kind {
         }
     }
 
+    #[cfg(feature = "desktop")]
     pub fn icon(self) -> char {
         match self {
             Self::AirPlay => crate::theme::icon::AIRPLAY,

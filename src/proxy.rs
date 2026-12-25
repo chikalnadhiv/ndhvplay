@@ -1,4 +1,4 @@
-//! Settings › Network › Proxy. Everything ytm-rs fetches goes through one setting:
+//! Settings › Network › Proxy. Everything ndhvplay fetches goes through one setting:
 //! the API and song streams, lyrics, translation, updates, the Spotify transfer,
 //! yt-dlp, the sign-in windows and Listen together.
 //!
@@ -267,7 +267,7 @@ fn build_for(n: u32, via: Option<url::Url>) -> reqwest::Client {
     let b = match (n, via) {
         (1.., Some(plain)) => {
             let mut p = plain.clone();
-            let _ = p.set_username(&format!("ytm-rs-{n}"));
+            let _ = p.set_username(&format!("ndhvplay-{n}"));
             let _ = p.set_password(Some("x"));
             reqwest::Proxy::all(p.as_str()).map_or_else(|_| apply(Some(plain)), |p| reqwest::Client::builder().proxy(p))
         }
@@ -431,6 +431,7 @@ async fn relay_one(client: &mut TcpStream) -> anyhow::Result<()> {
 /// authenticated proxy asks for it in the window.) WebKitGTK goes by the desktop's
 /// proxy settings, which outside GNOME and KDE are usually none: it's told whichever
 /// proxy is in effect. `unbound`: no device-bound sessions (see `login::run`).
+#[cfg(feature = "desktop")]
 pub fn webview(b: wry::WebViewBuilder<'_>, unbound: bool) -> wry::WebViewBuilder<'_> {
     #[cfg(windows)]
     {
@@ -540,7 +541,7 @@ async fn socks5(s: &mut TcpStream, p: &url::Url, host: &str, port: u16) -> anyho
             s.read_exact(&mut reply).await?;
             anyhow::ensure!(reply[1] == 0, "the SOCKS proxy rejected the username or password");
         }
-        _ => anyhow::bail!("the SOCKS proxy wants a sign-in Aeri doesn't support"),
+        _ => anyhow::bail!("the SOCKS proxy wants a sign-in ndhvplay doesn't support"),
     }
     s.write_all(&socks5_connect(host, port)).await?;
     let mut head = [0u8; 4];

@@ -1,6 +1,6 @@
-//! Links the app is launched with: jam links (`aeri://jam/CODE`,
+//! Links the app is launched with: jam links (`ndhvplay://jam/CODE`,
 //! `https://aerimusic.app/jam/?c=CODE`) and YouTube Music or YouTube links
-//! (`link::parse`), which take a shared theme's link too (`aeri://theme/ID`). The scheme
+//! (`link::parse`), which take a shared theme's link too (`ndhvplay://theme/ID`). The scheme
 //! and address from before the app was renamed (`SCHEMES`, `JAM_PAGES`) work as well.
 //!
 //! Clicking a link launches a new process with the URL as its argument. If another
@@ -14,9 +14,9 @@ use crate::jam::normalize_code as normalize;
 use crate::link::Link;
 
 /// The app's own URL schemes: its name, and the one it had before.
-pub const SCHEMES: [&str; 2] = ["aeri", "ytm-rs"];
+pub const SCHEMES: [&str; 3] = ["ndhvplay", "ndhvplay", "ndhvplay"];
 /// The website's page that share links go to, and where it was before.
-const JAM_PAGES: [&str; 2] = ["aerimusic.app/jam", "grapedjuice.github.io/ytm-rs/jam"];
+const JAM_PAGES: [&str; 2] = ["aerimusic.app/jam", "grapedjuice.github.io/ndhvplay/jam"];
 
 /// Whether a link's scheme (any case) is one of the app's own.
 pub fn own_scheme(scheme: &str) -> bool {
@@ -41,7 +41,7 @@ const HERE_MSG: &str = "here";
 const RELAUNCH_FLAG: &str = "--relaunch";
 
 /// The room code in a launch argument, if it is a jam link:
-/// `aeri://jam/CODE[/]` (any case) or the https share link with `?c=CODE`.
+/// `ndhvplay://jam/CODE[/]` (any case) or the https share link with `?c=CODE`.
 pub fn parse(arg: &str) -> Option<String> {
     let arg = arg.trim().trim_matches('"');
     let (scheme, rest) = arg.split_once("://")?;
@@ -95,7 +95,7 @@ fn message(link: &Link, word: &str) -> String {
         // Its bare code, which is all that older versions understand.
         Link::Jam(code) => code.clone(),
         // By the app's old scheme, the one they know.
-        Link::Theme(id) => format!("ytm-rs://theme/{id}"),
+        Link::Theme(id) => format!("ndhvplay://theme/{id}"),
         _ => word.to_owned(),
     }
 }
@@ -149,7 +149,7 @@ fn pipe_name() -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
-    format!(r"\\.\pipe\ytm-rs-jam-{user}{}", profile_suffix())
+    format!(r"\\.\pipe\ndhvplay-jam-{user}{}", profile_suffix())
 }
 
 /// Empty, or `-HASH` of a dev profile's `YTM_DATA_DIR`.
@@ -173,7 +173,7 @@ fn profile_suffix() -> String {
 fn runtime_dir(xdg: Option<std::ffi::OsString>, tmp: &std::path::Path, uid: u32) -> std::path::PathBuf {
     match xdg.map(std::path::PathBuf::from) {
         Some(dir) if dir.has_root() => dir,
-        _ => tmp.join(format!("ytm-rs-{uid}")),
+        _ => tmp.join(format!("ndhvplay-{uid}")),
     }
 }
 
@@ -232,7 +232,7 @@ mod unix {
 
     /// The socket and its lock file in `dir`.
     pub(super) fn paths(dir: &Path) -> (PathBuf, PathBuf) {
-        let name = format!("ytm-rs-jam{}", super::profile_suffix());
+        let name = format!("ndhvplay-jam{}", super::profile_suffix());
         (dir.join(format!("{name}.sock")), dir.join(format!("{name}.lock")))
     }
 
@@ -498,15 +498,15 @@ mod tests {
 
     #[test]
     fn app_protocol() {
-        assert_eq!(parse("aeri://jam/ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("Aeri://JAM/aBc234/").as_deref(), Some("ABC234"));
-        assert_eq!(parse("\"aeri://jam/?c=xyz789\"").as_deref(), Some("XYZ789"));
-        assert_eq!(parse("ytm-rs://jam/ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/JMAB-C234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/abc234/").as_deref(), Some("ABC234"));
-        assert_eq!(parse("YTM-RS://JAM/aBc234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("\"ytm-rs://jam/ABC234\"").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/?c=xyz789").as_deref(), Some("XYZ789"));
+        assert_eq!(parse("ndhvplay://jam/ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("ndhvplay://JAM/aBc234/").as_deref(), Some("ABC234"));
+        assert_eq!(parse("\"ndhvplay://jam/?c=xyz789\"").as_deref(), Some("XYZ789"));
+        assert_eq!(parse("ndhvplay://jam/ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("ndhvplay://jam/JMAB-C234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("ndhvplay://jam/abc234/").as_deref(), Some("ABC234"));
+        assert_eq!(parse("NDHVPLAY://JAM/aBc234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("\"ndhvplay://jam/ABC234\"").as_deref(), Some("ABC234"));
+        assert_eq!(parse("ndhvplay://jam/?c=xyz789").as_deref(), Some("XYZ789"));
     }
 
     #[test]
@@ -515,9 +515,9 @@ mod tests {
         assert_eq!(parse("https://aerimusic.app/jam/?c=ABC234").as_deref(), Some("ABC234"));
         assert_eq!(parse("https://AeriMusic.app/jam?c=abc234").as_deref(), Some("ABC234"));
         assert_eq!(parse("https://aerimusic.app/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam?c=abc234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://grapedjuice.github.io/ndhvplay/jam/?c=ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://grapedjuice.github.io/ndhvplay/jam?c=abc234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://grapedjuice.github.io/ndhvplay/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
     }
 
     #[test]
@@ -526,23 +526,23 @@ mod tests {
             "",
             "%1",
             "ABC234",
-            "ytm-rs://jam/",
-            "ytm-rs://jam/ABC23",      // too short
-            "ytm-rs://jam/ABC2345",    // too long
-            "ytm-rs://jam/ABC0I1",     // 0, I, 1 are not in the alphabet
-            "ytm-rs://jam/ABC234/xyz", // extra path
-            "ytm-rs://room/ABC234",
-            "aeri://jam/",
-            "aeri://jam/ABC234/xyz",
-            "aeri://room/ABC234",
+            "ndhvplay://jam/",
+            "ndhvplay://jam/ABC23",      // too short
+            "ndhvplay://jam/ABC2345",    // too long
+            "ndhvplay://jam/ABC0I1",     // 0, I, 1 are not in the alphabet
+            "ndhvplay://jam/ABC234/xyz", // extra path
+            "ndhvplay://room/ABC234",
+            "ndhvplay://jam/",
+            "ndhvplay://jam/ABC234/xyz",
+            "ndhvplay://room/ABC234",
             "aeris://jam/ABC234",
-            "https://example.com/ytm-rs/jam/?c=ABC234",
+            "https://example.com/ndhvplay/jam/?c=ABC234",
             "https://aerimusic.app/?c=ABC234",
             "https://aerimusic.app/jam/",
-            "https://aerimusic.app/ytm-rs/jam/?c=ABC234",
+            "https://aerimusic.app/ndhvplay/jam/?c=ABC234",
             "https://aerimusic.app.evil.example/jam/?c=ABC234",
-            "https://grapedjuice.github.io/ytm-rs/?c=ABC234",
-            "https://grapedjuice.github.io/ytm-rs/jam/",
+            "https://grapedjuice.github.io/ndhvplay/?c=ABC234",
+            "https://grapedjuice.github.io/ndhvplay/jam/",
             "--login",
         ] {
             assert_eq!(parse(bad), None, "{bad}");
@@ -568,10 +568,10 @@ mod tests {
         );
         assert_eq!(received("https://www.youtube.com/playlist?list=PL0123456789"), Some(crate::link::playlist("PL0123456789")));
         // A shared theme, by the app's own link or its page's.
-        assert_eq!(received("ytm-rs://theme/midnight-drive\n"), Some(Link::Theme("midnight-drive".into())));
-        assert_eq!(received("aeri://theme/midnight-drive\n"), Some(Link::Theme("midnight-drive".into())));
+        assert_eq!(received("ndhvplay://theme/midnight-drive\n"), Some(Link::Theme("midnight-drive".into())));
+        assert_eq!(received("ndhvplay://theme/midnight-drive\n"), Some(Link::Theme("midnight-drive".into())));
         assert_eq!(received("https://themes.example/theme/midnight-drive"), Some(Link::Theme("midnight-drive".into())));
-        for other in ["", SHOW_MSG, "--autostart", "https://example.com/watch?v=dQw4w9WgXcQ", "ytm-rs://theme/..", "ytm-rs://room/ABC234"] {
+        for other in ["", SHOW_MSG, "--autostart", "https://example.com/watch?v=dQw4w9WgXcQ", "ndhvplay://theme/..", "ndhvplay://room/ABC234"] {
             assert_eq!(received(other), None, "{other}");
         }
     }
@@ -580,9 +580,9 @@ mod tests {
     fn messages_to_the_running_copy() {
         let sent = |word: &str| message(&crate::link::parse(word).unwrap(), word);
         // As versions from before the app was renamed know them.
-        assert_eq!(sent("aeri://jam/abc234"), "ABC234");
+        assert_eq!(sent("ndhvplay://jam/abc234"), "ABC234");
         assert_eq!(sent("https://aerimusic.app/jam/?c=ABC234"), "ABC234");
-        assert_eq!(sent("aeri://theme/midnight-drive?from=site"), "ytm-rs://theme/midnight-drive");
+        assert_eq!(sent("ndhvplay://theme/midnight-drive?from=site"), "ndhvplay://theme/midnight-drive");
         assert_eq!(sent("https://youtu.be/dQw4w9WgXcQ"), "https://youtu.be/dQw4w9WgXcQ");
     }
 
@@ -592,7 +592,7 @@ mod tests {
         assert_eq!(runtime_dir(Some("/run/user/1000".into()), tmp, 1000), std::path::Path::new("/run/user/1000"));
         // Unset, empty or relative: our own directory in the temp dir, never the working one.
         for xdg in [None, Some("".into()), Some("run".into())] {
-            assert_eq!(runtime_dir(xdg, tmp, 1000), std::path::Path::new("/tmp/ytm-rs-1000"));
+            assert_eq!(runtime_dir(xdg, tmp, 1000), std::path::Path::new("/tmp/ndhvplay-1000"));
         }
     }
 
@@ -601,7 +601,7 @@ mod tests {
     fn single_instance_socket() {
         use std::os::unix::fs::PermissionsExt;
         use std::os::unix::net::{UnixListener, UnixStream};
-        let dir = std::env::temp_dir().join(format!("ytm-rs-deeplink-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ndhvplay-deeplink-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         let uid = unsafe { libc::getuid() };
@@ -642,8 +642,8 @@ mod tests {
     fn register_under_scratch_key() {
         use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW};
         use windows::core::HSTRING;
-        let key = format!(r"Software\ytm-rs-deeplink-test-{}", std::process::id());
-        win::register_at(HKEY_CURRENT_USER, &key, "aeri", r"C:\x\ytm-rs.exe").unwrap();
+        let key = format!(r"Software\ndhvplay-deeplink-test-{}", std::process::id());
+        win::register_at(HKEY_CURRENT_USER, &key, "ndhvplay", r"C:\x\ndhvplay.exe").unwrap();
         let read = |sub: &str, name: &str| -> String {
             let mut buf = [0u16; 256];
             let mut len = (buf.len() * 2) as u32;
@@ -667,9 +667,9 @@ mod tests {
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key.as_str()));
             let _ = windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(key.as_str()));
         }
-        assert_eq!(results.0, "URL:aeri Protocol");
+        assert_eq!(results.0, "URL:ndhvplay Protocol");
         assert_eq!(results.1, "");
-        assert_eq!(results.2, r#""C:\x\ytm-rs.exe",0"#);
-        assert_eq!(results.3, r#""C:\x\ytm-rs.exe" "%1""#);
+        assert_eq!(results.2, r#""C:\x\ndhvplay.exe",0"#);
+        assert_eq!(results.3, r#""C:\x\ndhvplay.exe" "%1""#);
     }
 }

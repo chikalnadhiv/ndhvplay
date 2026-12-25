@@ -10,6 +10,7 @@ pub struct Thumb {
 impl Thumb {
     /// UV rect that shows a centred square of this image, trimming the letterboxing of
     /// 4:3 video thumbnails and the sides of 16:9 ones.
+    #[cfg(feature = "desktop")]
     pub fn square_uv(&self) -> egui::Rect {
         use egui::{pos2, Rect};
         let ratio = if self.height > 0 { self.width as f32 / self.height as f32 } else { 1.0 };
@@ -29,6 +30,7 @@ impl Thumb {
     /// shape: a 4:3 video thumbnail loses its letterbox bars (the middle 75%), a 3:2 one
     /// its middle 84%, a square cover its top and bottom, a wider image its sides. Never
     /// stretched.
+    #[cfg(feature = "desktop")]
     pub fn wide_uv_for(width: u32, height: u32) -> egui::Rect {
         use egui::{pos2, Rect};
         const TARGET: f32 = 16.0 / 9.0;
@@ -43,6 +45,7 @@ impl Thumb {
     }
 
     /// [`Thumb::wide_uv_for`] using this thumbnail's listed pixel dimensions.
+    #[cfg(feature = "desktop")]
     pub fn wide_uv(&self) -> egui::Rect {
         Self::wide_uv_for(self.width, self.height)
     }

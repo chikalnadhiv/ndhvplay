@@ -16,6 +16,7 @@ pub(crate) enum Format {
 }
 
 impl Format {
+    #[cfg(feature = "desktop")]
     pub(crate) fn pick_path(self, title: &str) -> anyhow::Result<Option<PathBuf>> {
         let (label, extension) = match self {
             Self::Csv => ("CSV", "csv"),

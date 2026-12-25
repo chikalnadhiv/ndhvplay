@@ -318,8 +318,8 @@ mod tests {
         let p = Prefs::load(&|k| (k == "lyric_look").then(|| "gone".to_owned()));
         assert!(p.look.is_none());
         // The app's own theme, picked before the app was renamed.
-        let p = Prefs::load(&|k| (k == "lyric_look").then(|| "ytm-rs".to_owned()));
-        assert_eq!(p.look.as_deref(), Some("aeri"));
+        let p = Prefs::load(&|k| (k == "lyric_look").then(|| "ndhvplay".to_owned()));
+        assert_eq!(p.look.as_deref(), Some("ndhvplay"));
     }
 
     /// Unsaved, or saved as anything unreadable, the weight and translation size are the theme's own.

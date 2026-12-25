@@ -13,9 +13,9 @@ use egui::Color32;
 use serde::Deserialize;
 
 /// Id of the app's own look, used when a saved theme no longer exists.
-pub const DEFAULT_ID: &str = "aeri";
+pub const DEFAULT_ID: &str = "ndhvplay";
 /// The id it had before the app was renamed: still in saved settings, files and links.
-const OLD_DEFAULT_ID: &str = "ytm-rs";
+const OLD_DEFAULT_ID: &str = "ndhvplay";
 
 /// The id a theme has now, given that one or the one it had before.
 pub fn current_id(id: &str) -> &str {
@@ -2574,7 +2574,7 @@ mod tests {
     /// Every theme has a cover for its card in Settings.
     #[test]
     fn themes_have_covers() {
-        for p in all().iter().filter(|p| p.source != "Aeri") {
+        for p in all().iter().filter(|p| p.source != "ndhvplay") {
             assert!(cover(&p.id).is_some(), "{} has no cover", p.id);
         }
     }
@@ -2721,22 +2721,22 @@ mod tests {
     #[test]
     fn the_apps_own_theme_answers_to_its_old_id() {
         let dir = theme_dir("old-id");
-        assert_eq!((DEFAULT_ID, current_id("ytm-rs"), current_id("aeri"), current_id("classic")), ("aeri", "aeri", "aeri", "classic"));
-        assert!(std::ptr::eq(get("ytm-rs"), &all()[0]) && get("ytm-rs").name == "Aeri");
-        assert!(is_builtin("ytm-rs") && all().iter().all(|p| p.id != "ytm-rs"));
-        assert_eq!(install(&dir, &theme_json("ytm-rs", "Mine")).err(), Some(InstallError::BuiltIn));
-        assert!(!dir.exists() && !remove(&dir, "ytm-rs"));
+        assert_eq!((DEFAULT_ID, current_id("ndhvplay"), current_id("ndhvplay"), current_id("classic")), ("ndhvplay", "ndhvplay", "ndhvplay", "classic"));
+        assert!(std::ptr::eq(get("ndhvplay"), &all()[0]) && get("ndhvplay").name == "ndhvplay");
+        assert!(is_builtin("ndhvplay") && all().iter().all(|p| p.id != "ndhvplay"));
+        assert_eq!(install(&dir, &theme_json("ndhvplay", "Mine")).err(), Some(InstallError::BuiltIn));
+        assert!(!dir.exists() && !remove(&dir, "ndhvplay"));
         // Nor one already in the folder.
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("ytm-rs.json"), theme_json("ytm-rs", "Mine")).unwrap();
+        std::fs::write(dir.join("ndhvplay.json"), theme_json("ndhvplay", "Mine")).unwrap();
         load_installed(&dir);
-        assert!(!is_installed("ytm-rs") && get("ytm-rs").name == "Aeri");
+        assert!(!is_installed("ndhvplay") && get("ndhvplay").name == "ndhvplay");
         // One that only says it's from the app, by its old name, is like any other.
         let mut v: serde_json::Value = serde_json::from_str(&theme_json("test-old-source", "Theirs")).unwrap();
-        (v["source"], v["creators"]) = ("ytm-rs".into(), serde_json::json!(["ytm-rs"]));
+        (v["source"], v["creators"]) = ("ndhvplay".into(), serde_json::json!(["ndhvplay"]));
         std::fs::write(dir.join("test-old-source.json"), v.to_string()).unwrap();
         load_installed(&dir);
-        assert_eq!(get("test-old-source").source, "ytm-rs");
+        assert_eq!(get("test-old-source").source, "ndhvplay");
         assert!(remove(&dir, "test-old-source"));
         let _ = std::fs::remove_dir_all(&dir);
     }

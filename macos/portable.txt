@@ -1,3 +1,3 @@
-This is the portable Aeri. While this file is inside ytm-rs.app (Contents/Resources),
-the app keeps its settings and caches in the "data" folder beside ytm-rs.app, and
+This is the portable ndhvplay. While this file is inside ndhvplay.app (Contents/Resources),
+the app keeps its settings and caches in the "data" folder beside ndhvplay.app, and
 updates itself in place. Sign-ins are kept in your login Keychain.

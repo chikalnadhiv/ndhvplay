@@ -2211,7 +2211,7 @@ fn run(
                     log::debug!("audio: dropping stale generation {generation}");
                     continue;
                 }
-                log::debug!("audio: start generation {generation}");
+                log::info!("audio: start generation {generation}");
                 // Playing something calls off a preview, also one still on its way.
                 status.preview_seq.fetch_add(1, Ordering::Relaxed);
                 if let Some(p) = preview.take() {

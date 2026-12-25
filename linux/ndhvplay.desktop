@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ndhvplay
+GenericName=Music Player
+Comment=Native YouTube Music client
+Exec=ndhvplay %u
+Icon=ndhvplay
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=youtube;yt;music;player;ndhvplay;
+StartupWMClass=ndhvplay
+MimeType=x-scheme-handler/ndhvplay;x-scheme-handler/ndhvplay;x-scheme-handler/ndhvplay;

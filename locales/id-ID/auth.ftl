@@ -1,0 +1,30 @@
+### Gerbang pendaftaran dan masuk (Neon Auth).
+
+auth-register-title = Buat akun
+auth-register-subtitle = Daftar terlebih dahulu untuk menggunakan ndhvplay.
+auth-login-title = Selamat datang kembali
+auth-login-subtitle = Masuk untuk melanjutkan menggunakan ndhvplay.
+auth-tab-register = Daftar
+auth-tab-login = Masuk
+auth-name-label = Nama lengkap
+auth-name-hint = Nama Anda
+auth-email-label = Email
+auth-email-hint = anda@contoh.com
+auth-password-label = Kata sandi
+auth-password-hint = Minimal 8 karakter
+auth-show-password = Tampil
+auth-hide-password = Sembunyi
+auth-register-submit = Daftar
+auth-login-submit = Masuk
+auth-please-wait = Mohon tunggu…
+auth-session-expired = Sesi Anda telah berakhir. Silakan masuk kembali.
+auth-error-not-configured = Autentikasi belum dikonfigurasi (NEON_AUTH_BASE_URL belum diset).
+auth-error-name-required = Masukkan nama lengkap Anda.
+auth-error-email-invalid = Masukkan alamat email yang valid.
+auth-error-password-required = Masukkan kata sandi Anda.
+auth-error-password-short = Kata sandi minimal 8 karakter.
+auth-error-unexpected-response = Respons tidak terduga dari server autentikasi.
+auth-error-network = Koneksi gagal: { $error }
+auth-account-section = Akun aplikasi
+auth-signed-in-as = Masuk sebagai { $email }
+auth-logout = Keluar

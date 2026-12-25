@@ -1,6 +1,7 @@
 // Embed the app icon into the Windows executable (Explorer, taskbar, shortcuts).
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon/icon.ico");
+    neon_auth_url();
     theme_covers();
     theme_presets();
     locales();
@@ -18,8 +19,8 @@ fn main() {
         winresource::WindowsResource::new()
             .set_icon("assets/icon/icon.ico")
             // Windows shows these as the program's name. Unset, they're the package's.
-            .set("ProductName", "Aeri")
-            .set("FileDescription", "Aeri")
+            .set("ProductName", "ndhvplay")
+            .set("FileDescription", "ndhvplay")
             .set_manifest(MANIFEST)
             .compile()
             .expect("failed to embed Windows icon");
@@ -37,6 +38,39 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
   </application>
 </assembly>
 "#;
+
+// Pass NEON_AUTH_BASE_URL and NDHVPLAY_AUTH_API_URL from the process environment or a
+// local `.env` file into `option_env!(...)` at compile time.
+fn neon_auth_url() {
+    println!("cargo:rerun-if-changed=.env");
+    let dotenv = std::fs::read_to_string(".env").ok();
+    for key in ["NEON_AUTH_BASE_URL", "NDHVPLAY_AUTH_API_URL"] {
+        println!("cargo:rerun-if-env-changed={key}");
+        if let Ok(v) = std::env::var(key) {
+            let v = v.trim();
+            if !v.is_empty() {
+                println!("cargo:rustc-env={key}={v}");
+                continue;
+            }
+        }
+        let Some(contents) = dotenv.as_deref() else { continue };
+        for line in contents.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else { continue };
+            if k.trim() != key {
+                continue;
+            }
+            let val = v.trim().trim_matches('"').trim_matches('\'').trim();
+            if !val.is_empty() && !val.contains("<your-auth-base-url>") && !val.contains("<your-endpoint>") {
+                println!("cargo:rustc-env={key}={val}");
+                break;
+            }
+        }
+    }
+}
 
 // The Last.fm API key and secret, from YTM_LASTFM_API_KEY and YTM_LASTFM_API_SECRET
 // (GitHub secrets in release builds). They're XORed with random bytes made for this

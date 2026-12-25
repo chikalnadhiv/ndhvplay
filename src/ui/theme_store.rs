@@ -520,7 +520,7 @@ mod tests {
 
     #[test]
     fn a_pictures_note_is_kept_beside_the_theme_and_checked() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-theme-notes-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ndhvplay-theme-notes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(noted_image(&dir, "midnight-drive"), None);
@@ -538,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_theme_file_too_large_is_not_read() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-theme-files-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ndhvplay-theme-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (fine, large) = (dir.join("fine.json"), dir.join("large.json"));

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Puts every file of a release under both of its names: the app's (aeri-...), and the one
-# from before it was renamed (ytm-rs-...), which is all that copies from then look for when
+# Puts every file of a release under both of its names: the app's (ndhvplay-...), and the one
+# from before it was renamed (ndhvplay-...), which is all that copies from then look for when
 # they update. Fails if any file is missing or empty, naming each; the AppImage, .rpm and
 # Arch package may be missing (the release goes ahead without one whose build failed), but
 # not empty. Run by the release workflow before it publishes.
@@ -28,15 +28,15 @@ optional=(
 )
 failed=0
 for file in "${required[@]}" "${optional[@]}"; do
-  if [ -s "$dir/aeri$file" ]; then
-    cp "$dir/aeri$file" "$dir/ytm-rs$file"
-  elif [ -e "$dir/aeri$file" ]; then
-    echo "::error::empty: aeri$file" >&2
+  if [ -s "$dir/ndhvplay$file" ]; then
+    cp "$dir/ndhvplay$file" "$dir/ndhvplay$file"
+  elif [ -e "$dir/ndhvplay$file" ]; then
+    echo "::error::empty: ndhvplay$file" >&2
     failed=1
   elif [[ " ${optional[*]} " == *" $file "* ]]; then
-    echo "::warning::missing, going ahead without it: aeri$file (and so ytm-rs$file)"
+    echo "::warning::missing, going ahead without it: ndhvplay$file (and so ndhvplay$file)"
   else
-    echo "::error::missing: aeri$file (and so ytm-rs$file)" >&2
+    echo "::error::missing: ndhvplay$file (and so ndhvplay$file)" >&2
     failed=1
   fi
 done

@@ -1,0 +1,30 @@
+### Registration and sign-in gate (Neon Auth).
+
+auth-register-title = Create an account
+auth-register-subtitle = Register to start using ndhvplay.
+auth-login-title = Welcome back
+auth-login-subtitle = Sign in to continue using ndhvplay.
+auth-tab-register = Register
+auth-tab-login = Sign in
+auth-name-label = Full name
+auth-name-hint = Your name
+auth-email-label = Email
+auth-email-hint = you@example.com
+auth-password-label = Password
+auth-password-hint = At least 8 characters
+auth-show-password = Show
+auth-hide-password = Hide
+auth-register-submit = Register
+auth-login-submit = Sign in
+auth-please-wait = Please wait…
+auth-session-expired = Your session expired. Please sign in again.
+auth-error-not-configured = Authentication is not configured (NEON_AUTH_BASE_URL is missing).
+auth-error-name-required = Please enter your full name.
+auth-error-email-invalid = Please enter a valid email address.
+auth-error-password-required = Please enter your password.
+auth-error-password-short = Password must be at least 8 characters.
+auth-error-unexpected-response = Unexpected response from the authentication server.
+auth-error-network = Connection failed: { $error }
+auth-account-section = App account
+auth-signed-in-as = Signed in as { $email }
+auth-logout = Log out

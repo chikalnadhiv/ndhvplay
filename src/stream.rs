@@ -2055,30 +2055,30 @@ impl<S: rodio::Source> rodio::Source for Mp4Trim<S> {
 /// Reads the timescale from an `mvhd` or `mdhd` fullbox body (version 0 or 1).
 fn mp4_timescale(body: &[u8]) -> Option<u32> {
     match *body.first()? {
-        0 => crate::video::be32(body, 12),
-        1 => crate::video::be32(body, 20),
+        0 => crate::isobmff::be32(body, 12),
+        1 => crate::isobmff::be32(body, 20),
         _ => None,
     }
 }
 
 /// Parses a single-entry normal-rate `elst` fullbox body: `(segment_duration, media_time)`.
 fn mp4_elst_entry(body: &[u8]) -> Option<(u64, u64)> {
-    if crate::video::be32(body, 4)? != 1 {
+    if crate::isobmff::be32(body, 4)? != 1 {
         return None;
     }
     let (dur, mt, rate_off) = match *body.first()? {
-        0 => (crate::video::be32(body, 8)? as u64, crate::video::be32(body, 12)? as i32 as i64, 16),
-        1 => (crate::video::be64(body, 8)?, crate::video::be64(body, 16)? as i64, 24),
+        0 => (crate::isobmff::be32(body, 8)? as u64, crate::isobmff::be32(body, 12)? as i32 as i64, 16),
+        1 => (crate::isobmff::be64(body, 8)?, crate::isobmff::be64(body, 16)? as i64, 24),
         _ => return None,
     };
-    (crate::video::be32(body, rate_off)? == 0x0001_0000 && mt >= 0).then_some((dur, mt as u64))
+    (crate::isobmff::be32(body, rate_off)? == 0x0001_0000 && mt >= 0).then_some((dur, mt as u64))
 }
 
 /// The boxes of `b`, the last one as much of it as there is: a box cut off by the end of
 /// block 0 still has its first children.
 fn mp4_children_clipped(mut b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     std::iter::from_fn(move || {
-        let size = crate::video::be32(b, 0)? as usize;
+        let size = crate::isobmff::be32(b, 0)? as usize;
         let kind = b.get(4..8)?;
         if size < 8 {
             return None;
@@ -2094,11 +2094,11 @@ fn mp4_children_clipped(mut b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 /// after its `edts` and `mdhd` (a plain file's sample table runs past it for a long song).
 fn parse_mp4_elst(mut head: &[u8]) -> Option<Mp4Elst> {
     let moov = loop {
-        let raw = crate::video::be32(head, 0)? as u64;
+        let raw = crate::isobmff::be32(head, 0)? as u64;
         let kind = head.get(4..8)?;
         let (hdr, size) = match raw {
             0 => (8, head.len() as u64),
-            1 => (16, crate::video::be64(head, 8)?),
+            1 => (16, crate::isobmff::be64(head, 8)?),
             n => (8, n),
         };
         if size < hdr as u64 {
@@ -2110,12 +2110,12 @@ fn parse_mp4_elst(mut head: &[u8]) -> Option<Mp4Elst> {
         }
         head = head.get(usize::try_from(size).ok()?..)?;
     };
-    let movie_timescale = mp4_timescale(crate::video::find(moov, &["mvhd"])?)?;
+    let movie_timescale = mp4_timescale(crate::isobmff::find(moov, &["mvhd"])?)?;
     fn child<'a>(b: &'a [u8], kind: &[u8]) -> Option<&'a [u8]> {
         mp4_children_clipped(b).find(|(k, _)| *k == kind).map(|(_, body)| body)
     }
     mp4_children_clipped(moov).filter(|(k, _)| *k == b"trak").find_map(|(_, trak)| {
-        let (segment_duration, media_time) = mp4_elst_entry(crate::video::find(trak, &["edts", "elst"])?)?;
+        let (segment_duration, media_time) = mp4_elst_entry(crate::isobmff::find(trak, &["edts", "elst"])?)?;
         let media_timescale = mp4_timescale(child(child(trak, b"mdia")?, b"mdhd")?)?;
         Some(Mp4Elst { movie_timescale, media_timescale, segment_duration, media_time })
     })
@@ -2645,7 +2645,7 @@ mod tests {
     #[test]
     fn a_file_on_disk_is_looked_over_to_its_end() {
         use crate::quality::Codec;
-        let dir = std::env::temp_dir().join(format!("ytm-rs-look-file-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ndhvplay-look-file-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("file");

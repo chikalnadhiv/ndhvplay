@@ -28,7 +28,7 @@ use symphonia::default::codecs::FlacDecoder;
 use url::Url;
 
 use crate::stream::StreamReader;
-use crate::video::{be32, be64};
+use crate::isobmff::{be32, be64};
 
 /// The most segments a song may have: over two hours of them at 2 s each, and packagers
 /// make them longer than that. The list of addresses is laid out by this.

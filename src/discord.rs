@@ -622,7 +622,7 @@ mod tests {
     fn every_app_icon_has_its_badge_on_the_website() {
         for v in crate::appicon::ALL {
             let url = v.badge_url();
-            assert!(std::path::Path::new(&format!("site/badge/{}.png", v.id)).exists(), "{url}");
+            assert!(std::path::Path::new(&format!("site/public/badge/{}.png", v.id)).exists(), "{url}");
             assert_eq!(crate::appicon::Variant::by_badge_url(&url).map(|b| b.id), Some(v.id));
             assert!(url.len() <= 256);
         }

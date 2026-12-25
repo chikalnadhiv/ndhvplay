@@ -7,7 +7,7 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use crate::video::{be32, be64, boxes, find};
+use crate::isobmff::{be32, be64, boxes, find};
 
 /// The most samples a chunk of the plain file has: 32 of 1024 is under a second. A
 /// fragment's run is 10 s (about 430), and players that read a chunk at a time
@@ -465,7 +465,7 @@ pub(crate) mod tests {
         let plain = unfragment(&fragmented(&fragments)).unwrap();
         // Tagged as a download is, with a cover that makes `moov` grow: mp4ameta moves the
         // chunk offsets along.
-        let dir = std::env::temp_dir().join(format!("ytm-rs-m4a-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ndhvplay-m4a-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("song.m4a");
         std::fs::write(&path, &plain).unwrap();

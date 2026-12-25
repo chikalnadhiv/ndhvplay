@@ -213,21 +213,7 @@ fn after_probe(status: Option<u16>, left: Duration) -> Option<Duration> {
     }
 }
 
-/// Asked during a wait for a stream: whether what it's for is moot now (the song was
-/// skipped), so the wait ends without another request.
-pub type Cancel<'a> = &'a (dyn Fn() -> bool + Send + Sync);
-
-/// A wait for a stream ended early: what it was for is moot.
-#[derive(Debug)]
-pub struct Cancelled;
-
-impl std::fmt::Display for Cancelled {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("no longer wanted")
-    }
-}
-
-impl std::error::Error for Cancelled {}
+pub use crate::cancel::{Cancel, Cancelled};
 
 /// Sleeps `d`, looking at `cancel` every `PROBE_EVERY`.
 async fn pause(d: Duration, cancel: Cancel<'_>) -> Result<(), Cancelled> {
@@ -1743,12 +1729,12 @@ WARNING: [youtube] n challenge solving failed
     #[test]
     #[ignore]
     fn ytdlp_and_quickjs_fetch() {
-        let dir = std::env::temp_dir().join("ytm-rs-ytdlp-fetch-test");
+        let dir = std::env::temp_dir().join("ndhvplay-ytdlp-fetch-test");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let http = reqwest::Client::builder().user_agent("ytm-rs").build().unwrap();
+            let http = reqwest::Client::builder().user_agent("ndhvplay").build().unwrap();
             for (tool, flag) in [(YTDLP, "--version"), (QUICKJS, "--help")] {
                 let name = tool.name;
                 let (bin, _) = ensure(&http, &dir, tool, Instant::now() + FETCH_WAIT, &|| false).await.unwrap();

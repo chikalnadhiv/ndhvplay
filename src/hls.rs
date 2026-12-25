@@ -364,6 +364,7 @@ mod tests {
     /// With a signed-in profile, exercise the Safari stream used when a bot check
     /// blocks the main player. Both tracks must play past 1:00 and reach the end.
     /// `YTM_DATA_DIR=<profile> cargo test -- --ignored safari_hls_stream_live --nocapture`
+    #[cfg(feature = "ytdlp")]
     #[tokio::test]
     #[ignore]
     async fn safari_hls_stream_live() {
@@ -406,7 +407,7 @@ mod tests {
     #[ignore]
     async fn hls_stream_live() {
         use rodio::Source;
-        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-hls-test"));
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ndhvplay-hls-test"));
         let vd = api.visitor_data(false).await.unwrap();
         let http = reqwest::Client::new();
         let s = crate::innertube::hls_audio(&http, "4RzTAS6njw4", &vd).await.unwrap();

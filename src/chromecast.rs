@@ -244,11 +244,54 @@ pub fn describe(e: &anyhow::Error) -> String {
 
 /// Cast's control channel to a speaker.
 struct Channel {
-    tls: native_tls::TlsStream<TcpStream>,
+    tls: rustls::StreamOwned<rustls::ClientConnection, TcpStream>,
     /// Bytes read but not yet a whole message.
     pending: Vec<u8>,
     next_id: u64,
     pinged: Instant,
+}
+
+#[derive(Debug)]
+struct NoVerify;
+
+impl rustls::client::danger::ServerCertVerifier for NoVerify {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        ring_provider().signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[allow(deprecated)]
+fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 impl Channel {
@@ -259,8 +302,15 @@ impl Channel {
         tcp.set_nodelay(true)?;
         // Cast devices present certificates of their own, signed by Google's device CA
         // rather than a web one: there's no name to check them against.
-        let tls = native_tls::TlsConnector::builder().danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true).build()?;
-        let tls = tls.connect("cast", tcp).map_err(|e| anyhow!("TLS: {e}"))?;
+        let cfg = rustls::ClientConfig::builder_with_provider(ring_provider())
+            .with_safe_default_protocol_versions()?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoVerify))
+            .with_no_client_auth();
+        let server_name = rustls::pki_types::ServerName::try_from("cast")
+            .map_err(|e| anyhow!("TLS server name: {e}"))?;
+        let conn = rustls::ClientConnection::new(Arc::new(cfg), server_name).map_err(|e| anyhow!("TLS: {e}"))?;
+        let tls = rustls::StreamOwned::new(conn, tcp);
         let mut ch = Self { tls, pending: Vec::new(), next_id: 0, pinged: Instant::now() };
         ch.connect(RECEIVER)?;
         Ok(ch)
@@ -268,7 +318,7 @@ impl Channel {
 
     /// Opens a virtual connection to `to` (the device, or an app on it).
     fn connect(&mut self, to: &str) -> anyhow::Result<()> {
-        self.send(to, NS_CONNECTION, &json!({ "type": "CONNECT", "origin": {}, "userAgent": "Aeri" }))
+        self.send(to, NS_CONNECTION, &json!({ "type": "CONNECT", "origin": {}, "userAgent": "ndhvplay" }))
     }
 
     fn send(&mut self, to: &str, namespace: &str, payload: &Value) -> anyhow::Result<()> {
@@ -486,7 +536,7 @@ impl Session {
                 "contentId": url,
                 "contentType": "audio/wav",
                 "streamType": "LIVE",
-                "metadata": { "metadataType": 0, "title": "Aeri" },
+                "metadata": { "metadataType": 0, "title": "ndhvplay" },
             },
         });
         let transport = self.transport.clone();

@@ -1666,7 +1666,7 @@ mod tests {
     }
 
     fn temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("ytm-rs-import-{name}"));
+        let path = std::env::temp_dir().join(format!("ndhvplay-import-{name}"));
         std::fs::write(&path, bytes).unwrap();
         path
     }

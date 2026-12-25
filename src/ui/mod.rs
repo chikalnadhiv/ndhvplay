@@ -7,6 +7,7 @@ mod ab_loop;
 mod account;
 mod actions;
 mod arrive;
+mod auth;
 mod autoscroll;
 mod bar_swipe;
 mod collections;
@@ -531,6 +532,7 @@ type SourceTest = Option<(String, Option<Result<(), crate::sources::AddError>>)>
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
 pub struct App {
+    auth: auth::State,
     backend: Backend,
     audio: AudioHandle,
     ch: Channels,
@@ -1409,6 +1411,7 @@ impl App {
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let (pinned_a, pinned_b) = distinct_pins(pinned(get("pinned_a"), get("pinned_a_name")), pinned(get("pinned_b"), get("pinned_b_name")));
         let mut app = Self {
+            auth: auth::State::new(backend.data_dir()),
             song_sound: song_sound::SongSound::load(backend.data_dir()),
             backend,
             audio,
@@ -1621,7 +1624,7 @@ impl App {
             disable_rtss,
             app_icon,
             tray: None,
-            window_title: "Aeri".to_owned(),
+            window_title: "ndhvplay".to_owned(),
             song_notifications: get("song_notifications").is_some_and(|v| v == "1"),
             media_controls: get("media_controls").is_none_or(|v| v == "1"),
             notifier: None,
@@ -2532,6 +2535,8 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
+        self.auth.ensure_verified(ctx);
+        self.auth.poll(self.backend.data_dir());
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
         theme::set_rubber_band(ctx, self.rubber_band);
@@ -2815,7 +2820,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         // Linux: links asked for this frame are opened with the session's own environment (see `open`).
         let _links = crate::open::DrainLinks(ctx.clone());
-        self.shortcuts(&ctx);
+        if self.auth.is_authenticated() {
+            self.shortcuts(&ctx);
+        }
         // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
         // emptied under it) leaves full screen too, or the window would stay full screen
         // with nothing in it (#239).
@@ -2898,6 +2905,11 @@ impl eframe::App for App {
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::set_classic(&ctx, self.classic_titlebar);
         titlebar::sync(&ctx, layout == mini::Layout::Full);
+        if !self.auth.is_authenticated() {
+            auth::gate(self, ui, screen, now);
+            dev_screenshot(&ctx, now);
+            return;
+        }
         dev::dev_memory(&ctx, now);
         dev::dev_probe(&ctx);
         if layout == mini::Layout::Mini && mini::video_active() {
@@ -4059,10 +4071,10 @@ mod time_tests {
     #[test]
     fn the_saved_theme_goes_by_the_id_it_has_now() {
         let saved = |theme: &'static str| move |k: &str| (k == "theme").then(|| theme.to_owned());
-        assert_eq!(saved_theme(None, &|_| None), "aeri");
-        assert_eq!(saved_theme(None, &saved("ytm-rs")), "aeri");
+        assert_eq!(saved_theme(None, &|_| None), "ndhvplay");
+        assert_eq!(saved_theme(None, &saved("ndhvplay")), "ndhvplay");
         assert_eq!(saved_theme(None, &saved("lucid")), "lucid");
-        assert_eq!(saved_theme(Some("ytm-rs".into()), &saved("lucid")), "aeri");
+        assert_eq!(saved_theme(Some("ndhvplay".into()), &saved("lucid")), "ndhvplay");
         assert_eq!(saved_theme(None, &|k| (k == "default_theme").then(|| "1".to_owned())), "classic");
     }
 

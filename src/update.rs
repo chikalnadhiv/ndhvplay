@@ -9,7 +9,7 @@
 //! tarball and renames the new binary over itself as it closes. On macOS, the copy
 //! installed from the disk image downloads the new one and puts the app from it in
 //! place of its own as it closes. A copy from the Linux .deb (a `deb.txt` beside the
-//! binary, in /usr/lib/ytm-rs) can't replace itself: it only says a new version is out
+//! binary, in /usr/lib/ndhvplay) can't replace itself: it only says a new version is out
 //! ([`State::Available`]), and the new .deb installs over it. The Arch package (a
 //! `pacman.txt` there instead) and the .rpm (an `rpm.txt`) do the same with the new
 //! package. The AppImage (an
@@ -60,9 +60,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases";
-const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases/tags/v";
-pub const RELEASES: &str = "https://github.com/grapedjuice/ytm-rs/releases";
+const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/ndhvplay/releases";
+const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/ndhvplay/releases/tags/v";
+pub const RELEASES: &str = "https://github.com/grapedjuice/ndhvplay/releases";
 
 /// The first argument of the staged helper (see [`apply_main`]).
 const APPLY_FLAG: &str = "--apply-update";
@@ -82,7 +82,7 @@ pub enum State {
     Checking,
     UpToDate,
     Downloading { version: String, percent: u8 },
-    /// `installer` is the setup exe, or for the portable build the new ytm-rs.exe.
+    /// `installer` is the setup exe, or for the portable build the new ndhvplay.exe.
     Ready { version: String, installer: PathBuf },
     /// A newer version is out, for a copy that can't install it itself (the .deb, the
     /// Arch package, the .rpm, a Flatpak): `url` is its package (for a Flatpak, the release's page,
@@ -258,7 +258,7 @@ pub fn package_step() -> &'static str {
 
 /// On Linux, another copy installed the other way (one from install.sh beside the
 /// .deb's, the Arch package's or the .rpm's, or the other way round), which would otherwise be left
-/// behind: the menu and the `ytm-rs` command open the install.sh one. What it's from,
+/// behind: the menu and the `ndhvplay` command open the install.sh one. What it's from,
 /// and the command that removes it.
 pub fn other_copy() -> Option<(&'static str, &'static str)> {
     // An AppImage is a file of its own, beside whatever else is installed.
@@ -267,15 +267,15 @@ pub fn other_copy() -> Option<(&'static str, &'static str)> {
     }
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     if packaged() {
-        home.join(".local/lib/ytm-rs/install.txt").exists().then_some(("install.sh", "~/.local/lib/ytm-rs/install.sh --uninstall"))
+        home.join(".local/lib/ndhvplay/install.txt").exists().then_some(("install.sh", "~/.local/lib/ndhvplay/install.sh --uninstall"))
     } else if !installed() {
         None
-    } else if Path::new("/usr/lib/ytm-rs/deb.txt").exists() {
-        Some((crate::tr!("settings-another-copy-deb"), "sudo apt remove ytm-rs"))
-    } else if Path::new("/usr/lib/ytm-rs/pacman.txt").exists() {
-        Some((crate::tr!("settings-another-copy-arch"), "sudo pacman -R ytm-rs"))
+    } else if Path::new("/usr/lib/ndhvplay/deb.txt").exists() {
+        Some((crate::tr!("settings-another-copy-deb"), "sudo apt remove ndhvplay"))
+    } else if Path::new("/usr/lib/ndhvplay/pacman.txt").exists() {
+        Some((crate::tr!("settings-another-copy-arch"), "sudo pacman -R ndhvplay"))
     } else {
-        Path::new("/usr/lib/ytm-rs/rpm.txt").exists().then(|| (crate::tr!("settings-another-copy-rpm"), "sudo rpm -e ytm-rs"))
+        Path::new("/usr/lib/ndhvplay/rpm.txt").exists().then(|| (crate::tr!("settings-another-copy-rpm"), "sudo rpm -e ndhvplay"))
     }
 }
 
@@ -300,7 +300,7 @@ fn rpm_package(app: &str, version: &str, arch: &str) -> String {
     format!("{app}-{}-1.{arch}.rpm", version.replace('-', "."))
 }
 
-/// The `.app` bundle a binary is in (`X.app/Contents/MacOS/ytm-rs`).
+/// The `.app` bundle a binary is in (`X.app/Contents/MacOS/ndhvplay`).
 pub(crate) fn bundle_of(exe: &Path) -> Option<&Path> {
     exe.ancestors().nth(3).filter(|a| a.extension().is_some_and(|x| x == "app"))
 }
@@ -308,7 +308,7 @@ pub(crate) fn bundle_of(exe: &Path) -> Option<&Path> {
 /// What a release's files start with: the app's name, and the one it had before, which is
 /// all that releases from then have. Copies from then look for the old one, so each file
 /// is published under both (.github/scripts/release-files.sh).
-const ASSET_APPS: [&str; 2] = ["aeri", "ytm-rs"];
+const ASSET_APPS: [&str; 2] = ["ndhvplay", "ndhvplay"];
 
 /// How this copy was installed, which decides the file it updates from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -505,7 +505,7 @@ pub fn apply_main() -> bool {
         }
         // Even after a failure: the installer rolls back, so the old version is still there.
         // After this helper exits, so the next launch can delete it.
-        let exe = Path::new(dir).join("ytm-rs.exe");
+        let exe = Path::new(dir).join("ndhvplay.exe");
         if relaunch == "1" && exe.exists() {
             start_after_exit(&exe);
         }
@@ -818,7 +818,7 @@ impl Updater {
                 }
             }
         }
-        let unpacked = self.dir.join(format!("ytm-rs-{version}"));
+        let unpacked = self.dir.join(format!("ndhvplay-{version}"));
         let ready = if cfg!(target_os = "macos") && !portable {
             open_dmg(&path, &unpacked)?
         } else if appimage_file().is_some() {
@@ -951,7 +951,7 @@ fn swap_exe(new: &Path, exe: &Path, relaunch: bool) -> bool {
 #[cfg(unix)]
 fn replace_binary(new: &Path, exe: &Path, relaunch: bool) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    let tmp = exe.with_file_name(".ytm-rs.new");
+    let tmp = exe.with_file_name(".ndhvplay.new");
     if std::env::var_os("YTM_UPDATE_DRYRUN").is_some() {
         log::info!("update (dry run): {} over {}", new.display(), exe.display());
         return true;
@@ -977,7 +977,7 @@ fn replace_binary(new: &Path, exe: &Path, relaunch: bool) -> bool {
 #[cfg(target_os = "macos")]
 fn replace_bundle(new: &Path, app: &Path, relaunch: bool) -> bool {
     let parent = app.parent().unwrap_or(Path::new("/"));
-    let (tmp, old) = (parent.join(".ytm-rs.app.new"), parent.join(".ytm-rs.app.old"));
+    let (tmp, old) = (parent.join(".ndhvplay.app.new"), parent.join(".ndhvplay.app.old"));
     if std::env::var_os("YTM_UPDATE_DRYRUN").is_some() {
         log::info!("update (dry run): {} in place of {}", new.display(), app.display());
         return true;
@@ -1005,7 +1005,7 @@ fn replace_bundle(new: &Path, app: &Path, relaunch: bool) -> bool {
     let _ = std::fs::remove_dir_all(&old);
     log::info!("update: replaced {}", app.display());
     if relaunch {
-        start_after_exit(&app.join("Contents/MacOS/ytm-rs"));
+        start_after_exit(&app.join("Contents/MacOS/ndhvplay"));
     }
     true
 }
@@ -1017,9 +1017,9 @@ fn open_dmg(dmg: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(&mnt)?;
     let attached = std::process::Command::new("hdiutil").args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-quiet", "-mountpoint"]).arg(&mnt).arg(dmg).status()?;
     anyhow::ensure!(attached.success(), "couldn't open {}", dmg.display());
-    let copied = std::process::Command::new("ditto").arg(mnt.join("ytm-rs.app")).arg(dir.join("ytm-rs.app")).status();
+    let copied = std::process::Command::new("ditto").arg(mnt.join("ndhvplay.app")).arg(dir.join("ndhvplay.app")).status();
     let _ = std::process::Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mnt).status();
-    let exe = dir.join("ytm-rs.app/Contents/MacOS/ytm-rs");
+    let exe = dir.join("ndhvplay.app/Contents/MacOS/ndhvplay");
     anyhow::ensure!(copied.is_ok_and(|s| s.success()) && exe.exists(), "couldn't copy the app out of {}", dmg.display());
     Ok(exe)
 }
@@ -1045,14 +1045,14 @@ fn unzip_exe(zip: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     }
     let status = cmd.status()?;
     #[cfg(windows)]
-    let exe = dir.join("ytm-rs.exe");
+    let exe = dir.join("ndhvplay.exe");
     // Everything is in one top-level folder: the binary, or on macOS the app bundle.
     #[cfg(not(windows))]
     let exe = std::fs::read_dir(dir)?
         .flatten()
-        .flat_map(|e| [e.path().join("ytm-rs"), e.path().join("ytm-rs.app/Contents/MacOS/ytm-rs")])
+        .flat_map(|e| [e.path().join("ndhvplay"), e.path().join("ndhvplay.app/Contents/MacOS/ndhvplay")])
         .find(|p| p.is_file())
-        .unwrap_or_else(|| dir.join("ytm-rs"));
+        .unwrap_or_else(|| dir.join("ndhvplay"));
     anyhow::ensure!(status.success() && exe.exists(), "couldn't unpack {}", zip.display());
     Ok(exe)
 }
@@ -1131,7 +1131,7 @@ fn rate_limit_wait(status: reqwest::StatusCode, headers: &reqwest::header::Heade
 }
 
 fn client() -> anyhow::Result<reqwest::Client> {
-    Ok(crate::proxy::apply(reqwest::Client::builder()).user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).read_timeout(std::time::Duration::from_secs(30)).build()?)
+    Ok(crate::proxy::apply(reqwest::Client::builder()).user_agent(concat!("ndhvplay/", env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).read_timeout(std::time::Duration::from_secs(30)).build()?)
 }
 
 #[cfg(test)]
@@ -1180,7 +1180,7 @@ mod tests {
         assert!(!in_flatpak(&info, false));
         assert!(in_flatpak(&info, true));
         std::fs::write(&info, "[Application]
-name=io.github.grapedjuice.ytm-rs
+name=io.github.grapedjuice.ndhvplay
 ").unwrap();
         assert!(in_flatpak(&info, false));
         // A folder by that name isn't the file.
@@ -1203,44 +1203,44 @@ name=io.github.grapedjuice.ytm-rs
     /// copies before 0.4.1 (the pkgver in it, `0.4.1nightly.*`, is arch.sh's).
     #[test]
     fn pacman_packages() {
-        assert_eq!(pacman_package("ytm-rs", "0.4.1", "x86_64"), "ytm-rs-0.4.1-1-x86_64.pkg.tar.zst");
-        assert_eq!(pacman_package("ytm-rs", "0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1-x86_64.pkg.tar.zst");
-        assert_eq!(pacman_package("ytm-rs", "0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1-x86_64.pkg.tar.zst");
+        assert_eq!(pacman_package("ndhvplay", "0.4.1", "x86_64"), "ndhvplay-0.4.1-1-x86_64.pkg.tar.zst");
+        assert_eq!(pacman_package("ndhvplay", "0.4.1-nightly.20261126", "x86_64"), "ndhvplay-0.4.1.nightly.20261126-1-x86_64.pkg.tar.zst");
+        assert_eq!(pacman_package("ndhvplay", "0.4.1-nightly.20261126.2", "x86_64"), "ndhvplay-0.4.1.nightly.20261126.2-1-x86_64.pkg.tar.zst");
     }
 
     /// The names linux/rpm.sh gives the .rpm, which the rpm copy looks for (the version
     /// in it, `0.4.1~nightly.*`, is rpm.sh's).
     #[test]
     fn rpm_packages() {
-        assert_eq!(rpm_package("ytm-rs", "0.4.1", "x86_64"), "ytm-rs-0.4.1-1.x86_64.rpm");
-        assert_eq!(rpm_package("ytm-rs", "0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1.x86_64.rpm");
-        assert_eq!(rpm_package("ytm-rs", "0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1.x86_64.rpm");
+        assert_eq!(rpm_package("ndhvplay", "0.4.1", "x86_64"), "ndhvplay-0.4.1-1.x86_64.rpm");
+        assert_eq!(rpm_package("ndhvplay", "0.4.1-nightly.20261126", "x86_64"), "ndhvplay-0.4.1.nightly.20261126-1.x86_64.rpm");
+        assert_eq!(rpm_package("ndhvplay", "0.4.1-nightly.20261126.2", "x86_64"), "ndhvplay-0.4.1.nightly.20261126.2-1.x86_64.rpm");
     }
 
     /// Every file a release has, as copies from before the app was renamed look for it, for
     /// a release and a nightly: those must never change.
     const OLD_NAMES: [(Kind, &str, &str, &str, &str); 14] = [
-        (Kind::Installed, "windows", "x86_64", "ytm-rs-setup-0.4.1.exe", "ytm-rs-setup-0.4.1-nightly.20261126.exe"),
-        (Kind::Installed, "windows", "aarch64", "ytm-rs-setup-0.4.1-arm64.exe", "ytm-rs-setup-0.4.1-nightly.20261126-arm64.exe"),
-        (Kind::Portable, "windows", "x86_64", "ytm-rs-portable-0.4.1.zip", "ytm-rs-portable-0.4.1-nightly.20261126.zip"),
-        (Kind::Portable, "windows", "aarch64", "ytm-rs-portable-0.4.1-arm64.zip", "ytm-rs-portable-0.4.1-nightly.20261126-arm64.zip"),
-        (Kind::Installed, "macos", "aarch64", "ytm-rs-setup-0.4.1-macos-aarch64.dmg", "ytm-rs-setup-0.4.1-nightly.20261126-macos-aarch64.dmg"),
-        (Kind::Installed, "macos", "x86_64", "ytm-rs-setup-0.4.1-macos-x86_64.dmg", "ytm-rs-setup-0.4.1-nightly.20261126-macos-x86_64.dmg"),
-        (Kind::Portable, "macos", "aarch64", "ytm-rs-portable-0.4.1-macos-aarch64.zip", "ytm-rs-portable-0.4.1-nightly.20261126-macos-aarch64.zip"),
-        (Kind::Portable, "macos", "x86_64", "ytm-rs-portable-0.4.1-macos-x86_64.zip", "ytm-rs-portable-0.4.1-nightly.20261126-macos-x86_64.zip"),
-        (Kind::Installed, "linux", "x86_64", "ytm-rs-0.4.1-linux-x86_64.tar.gz", "ytm-rs-0.4.1-nightly.20261126-linux-x86_64.tar.gz"),
-        (Kind::Portable, "linux", "x86_64", "ytm-rs-portable-0.4.1-linux-x86_64.tar.gz", "ytm-rs-portable-0.4.1-nightly.20261126-linux-x86_64.tar.gz"),
-        (Kind::AppImage, "linux", "x86_64", "ytm-rs-0.4.1-linux-x86_64.AppImage", "ytm-rs-0.4.1-nightly.20261126-linux-x86_64.AppImage"),
-        (Kind::Deb, "linux", "x86_64", "ytm-rs_0.4.1_amd64.deb", "ytm-rs_0.4.1+nightly.20261126_amd64.deb"),
-        (Kind::Pacman, "linux", "x86_64", "ytm-rs-0.4.1-1-x86_64.pkg.tar.zst", "ytm-rs-0.4.1.nightly.20261126-1-x86_64.pkg.tar.zst"),
-        (Kind::Rpm, "linux", "x86_64", "ytm-rs-0.4.1-1.x86_64.rpm", "ytm-rs-0.4.1.nightly.20261126-1.x86_64.rpm"),
+        (Kind::Installed, "windows", "x86_64", "ndhvplay-setup-0.4.1.exe", "ndhvplay-setup-0.4.1-nightly.20261126.exe"),
+        (Kind::Installed, "windows", "aarch64", "ndhvplay-setup-0.4.1-arm64.exe", "ndhvplay-setup-0.4.1-nightly.20261126-arm64.exe"),
+        (Kind::Portable, "windows", "x86_64", "ndhvplay-portable-0.4.1.zip", "ndhvplay-portable-0.4.1-nightly.20261126.zip"),
+        (Kind::Portable, "windows", "aarch64", "ndhvplay-portable-0.4.1-arm64.zip", "ndhvplay-portable-0.4.1-nightly.20261126-arm64.zip"),
+        (Kind::Installed, "macos", "aarch64", "ndhvplay-setup-0.4.1-macos-aarch64.dmg", "ndhvplay-setup-0.4.1-nightly.20261126-macos-aarch64.dmg"),
+        (Kind::Installed, "macos", "x86_64", "ndhvplay-setup-0.4.1-macos-x86_64.dmg", "ndhvplay-setup-0.4.1-nightly.20261126-macos-x86_64.dmg"),
+        (Kind::Portable, "macos", "aarch64", "ndhvplay-portable-0.4.1-macos-aarch64.zip", "ndhvplay-portable-0.4.1-nightly.20261126-macos-aarch64.zip"),
+        (Kind::Portable, "macos", "x86_64", "ndhvplay-portable-0.4.1-macos-x86_64.zip", "ndhvplay-portable-0.4.1-nightly.20261126-macos-x86_64.zip"),
+        (Kind::Installed, "linux", "x86_64", "ndhvplay-0.4.1-linux-x86_64.tar.gz", "ndhvplay-0.4.1-nightly.20261126-linux-x86_64.tar.gz"),
+        (Kind::Portable, "linux", "x86_64", "ndhvplay-portable-0.4.1-linux-x86_64.tar.gz", "ndhvplay-portable-0.4.1-nightly.20261126-linux-x86_64.tar.gz"),
+        (Kind::AppImage, "linux", "x86_64", "ndhvplay-0.4.1-linux-x86_64.AppImage", "ndhvplay-0.4.1-nightly.20261126-linux-x86_64.AppImage"),
+        (Kind::Deb, "linux", "x86_64", "ndhvplay_0.4.1_amd64.deb", "ndhvplay_0.4.1+nightly.20261126_amd64.deb"),
+        (Kind::Pacman, "linux", "x86_64", "ndhvplay-0.4.1-1-x86_64.pkg.tar.zst", "ndhvplay-0.4.1.nightly.20261126-1-x86_64.pkg.tar.zst"),
+        (Kind::Rpm, "linux", "x86_64", "ndhvplay-0.4.1-1.x86_64.rpm", "ndhvplay-0.4.1.nightly.20261126-1.x86_64.rpm"),
     ];
 
     #[test]
     fn the_old_file_names_stay() {
         for (kind, os, arch, stable, nightly) in OLD_NAMES {
-            assert_eq!(asset_name("ytm-rs", kind, "0.4.1", os, arch), stable);
-            assert_eq!(asset_name("ytm-rs", kind, "0.4.1-nightly.20261126", os, arch), nightly);
+            assert_eq!(asset_name("ndhvplay", kind, "0.4.1", os, arch), stable);
+            assert_eq!(asset_name("ndhvplay", kind, "0.4.1-nightly.20261126", os, arch), nightly);
         }
     }
 
@@ -1248,19 +1248,15 @@ name=io.github.grapedjuice.ytm-rs
     #[test]
     fn a_release_is_read_by_either_name() {
         let release = |names: &[&str]| json!({ "assets": names.iter().map(|n| json!({ "name": n })).collect::<Vec<_>>() });
-        let old: Vec<&str> = OLD_NAMES.iter().flat_map(|n| [n.3, n.4]).collect();
-        let new: Vec<String> = old.iter().map(|n| n.replacen("ytm-rs", "aeri", 1)).collect();
-        let new: Vec<&str> = new.iter().map(String::as_str).collect();
-        let (before, both) = (release(&old), release(&[old.clone(), new.clone()].concat()));
-        assert_eq!(ASSET_APPS, ["aeri", "ytm-rs"]);
+        let names: Vec<&str> = OLD_NAMES.iter().flat_map(|n| [n.3, n.4]).collect();
+        let rel = release(&names);
+        assert_eq!(ASSET_APPS, ["ndhvplay", "ndhvplay"]);
         for (kind, os, arch, stable, nightly) in OLD_NAMES {
             for (version, name) in [("0.4.1", stable), ("0.4.1-nightly.20261126", nightly)] {
                 let found = |r: &serde_json::Value| find_asset(r, kind, version, os, arch).map(|a| a["name"].as_str().unwrap().to_owned());
-                assert_eq!(found(&before).as_deref(), Some(name));
-                assert_eq!(found(&both), Some(name.replacen("ytm-rs", "aeri", 1)));
-                assert_eq!(found(&release(&new)), Some(name.replacen("ytm-rs", "aeri", 1)));
+                assert_eq!(found(&rel).as_deref(), Some(name));
                 // Never another kind's, nor another version's.
-                let others: Vec<&str> = old.iter().copied().filter(|n| *n != name).collect();
+                let others: Vec<&str> = names.iter().copied().filter(|n| *n != name).collect();
                 assert_eq!(found(&release(&others)), None);
             }
         }

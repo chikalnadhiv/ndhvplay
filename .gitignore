@@ -1,5 +1,7 @@
 /target
 
+.env
+.env.local
 installer/Output/
 .claude/
 
@@ -12,3 +14,11 @@ server/node_modules/
 target-bisect/
 result
 /.wrangler/
+
+site/node_modules/
+site/.next/
+site/out/
+site/tsconfig.tsbuildinfo
+android/app/build/
+android/.gradle/
+.vscode/

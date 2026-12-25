@@ -168,6 +168,7 @@ const REMEASURE: f64 = 10.0;
 
 impl Storage {
     /// The size, `None` until it's measured.
+    #[cfg(feature = "desktop")]
     pub fn size(&mut self, ctx: &egui::Context, data_dir: &Path, now: f64) -> Option<u64> {
         let stale = self.measured.is_none_or(|at| now - at > REMEASURE);
         if stale && !self.clearing() {
@@ -198,6 +199,7 @@ impl Storage {
         self.inner.lock().unwrap().clearing
     }
 
+    #[cfg(feature = "desktop")]
     pub fn clear(&mut self, ctx: &egui::Context, data_dir: &Path, keep_updates: bool) {
         let mut g = self.inner.lock().unwrap();
         if g.clearing {
@@ -242,13 +244,13 @@ mod tests {
 
     #[test]
     fn clears_the_cache_and_keeps_the_rest() {
-        let dir = std::env::temp_dir().join("ytm-rs-cache-test");
+        let dir = std::env::temp_dir().join("ndhvplay-cache-test");
         let _ = std::fs::remove_dir_all(&dir);
         for (path, len) in [
             ("thumbs/a", 100),
             ("audio_cache/song.cache", 40),
             ("webview-lyrics/EBWebView/Default/Cookies", 50),
-            ("updates/ytm-rs-setup.exe", 1000),
+            ("updates/ndhvplay-setup.exe", 1000),
             ("lyrics/song.lrc", 7),
             ("webview/Cookies", 9),
             ("app.ron", 3),
@@ -260,7 +262,7 @@ mod tests {
         }
         assert_eq!(size(&dir), 1190);
         assert_eq!(clear(&dir, true), 190);
-        assert!(dir.join("updates/ytm-rs-setup.exe").exists());
+        assert!(dir.join("updates/ndhvplay-setup.exe").exists());
         assert!(dir.join("thumbs").is_dir() && !dir.join("thumbs/a").exists());
         assert!(!dir.join("webview-lyrics/EBWebView").exists());
         assert_eq!(clear(&dir, false), 1000);
@@ -273,7 +275,7 @@ mod tests {
 
     #[test]
     fn trim_leaves_a_write_under_way_and_clears_old_leftovers() {
-        let dir = std::env::temp_dir().join("ytm-rs-cache-trim-tmp-test");
+        let dir = std::env::temp_dir().join("ndhvplay-cache-trim-tmp-test");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let fresh = dir.join("a.1.0.tmp");
@@ -291,7 +293,7 @@ mod tests {
 
     #[test]
     fn failed_write_leaves_no_spare() {
-        let dir = std::env::temp_dir().join("ytm-rs-cache-write-fail-test");
+        let dir = std::env::temp_dir().join("ndhvplay-cache-write-fail-test");
         let _ = std::fs::remove_dir_all(&dir);
         // A folder (not empty) where the file should go: the move in fails.
         let path = dir.join("entry.json");

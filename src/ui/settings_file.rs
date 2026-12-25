@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use super::App;
 
 /// What a settings file says it is: the app's old name, which older versions look for too.
-const APP: &str = "ytm-rs settings";
+const APP: &str = "ndhvplay settings";
 /// What one may say as well.
-const APP_NOW: &str = "Aeri settings";
+const APP_NOW: &str = "ndhvplay settings";
 const VERSION: u32 = 1;
 /// No file of preferences comes close; a bigger one isn't read.
 pub const MAX_BYTES: u64 = 1 << 20;
@@ -143,7 +143,7 @@ impl App {
     pub(super) fn pick_settings_export(&self, ctx: &egui::Context) {
         let (slot, ctx) = (self.settings_file.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let dialog = rfd::FileDialog::new().set_title(crate::tr!("settings-export-settings-title")).set_file_name("Aeri settings.json").add_filter("JSON", &["json"]);
+            let dialog = rfd::FileDialog::new().set_title(crate::tr!("settings-export-settings-title")).set_file_name("ndhvplay settings.json").add_filter("JSON", &["json"]);
             if let Some(path) = super::picking(|| dialog.save_file()) {
                 *slot.lock().unwrap() = Some(Picked::Export(path));
                 ctx.request_repaint();
@@ -235,7 +235,7 @@ mod tests {
             ("session", "secret"),
             ("window", "(maximized:true)"),
             ("download_dir", "D:\\Music"),
-            ("download_default", "Aeri"),
+            ("download_default", "ndhvplay"),
             ("download_move_asked", "1"),
             ("output_device", "speakers"),
             ("autostart", "tray"),
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn no_key_outside_the_preferences_is_ever_imported() {
-        let text = r#"{"app":"ytm-rs settings","version":1,"settings":{"theme":"midnight","account_cache":"x","session":"y","volume":"1.0","lastfm_session":"z"}}"#;
+        let text = r#"{"app":"ndhvplay settings","version":1,"settings":{"theme":"midnight","account_cache":"x","session":"y","volume":"1.0","lastfm_session":"z"}}"#;
         assert_eq!(parse(text).unwrap(), BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]));
         let never = [
             "account_cache", "session", "window", "egui", "download_dir", "download_default", "download_move_asked", "output_device", "output_device_name", "autostart", "jam_name",
@@ -270,14 +270,14 @@ mod tests {
 
     #[test]
     fn a_file_by_either_of_the_apps_names_is_imported() {
-        for app in ["ytm-rs settings", "Aeri settings"] {
-            let text = serde_json::json!({ "app": app, "version": 1, "settings": { "theme": "ytm-rs" } }).to_string();
+        for app in ["ndhvplay settings", "ndhvplay settings"] {
+            let text = serde_json::json!({ "app": app, "version": 1, "settings": { "theme": "ndhvplay" } }).to_string();
             let settings = parse(&text).unwrap();
             // The theme by its old id is the app's own, once the app starts again with it.
-            assert_eq!(super::super::saved_theme(None, &|k| settings.get(k).cloned()), "aeri", "{app}");
+            assert_eq!(super::super::saved_theme(None, &|k| settings.get(k).cloned()), "ndhvplay", "{app}");
         }
         // Written so that older versions take it too.
-        assert!(export(|k| (k == "theme").then(|| "aeri".to_owned())).contains(r#""app": "ytm-rs settings""#));
+        assert!(export(|k| (k == "theme").then(|| "ndhvplay".to_owned())).contains(r#""app": "ndhvplay settings""#));
     }
 
     #[test]
@@ -286,10 +286,10 @@ mod tests {
         assert_eq!(parse("not json {"), Err(Bad::NotSettings));
         assert_eq!(parse(r#"{"theme":"midnight"}"#), Err(Bad::NotSettings));
         assert_eq!(parse(r#"{"app":"other","version":1,"settings":{"theme":"x"}}"#), Err(Bad::NotSettings));
-        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":1,"settings":{"theme":1}}"#), Err(Bad::NotSettings));
-        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":1,"settings":[]}"#), Err(Bad::NotSettings));
-        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":2,"settings":{"theme":"x"}}"#), Err(Bad::Newer));
-        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":1,"settings":{"session":"x"}}"#), Err(Bad::Empty));
+        assert_eq!(parse(r#"{"app":"ndhvplay settings","version":1,"settings":{"theme":1}}"#), Err(Bad::NotSettings));
+        assert_eq!(parse(r#"{"app":"ndhvplay settings","version":1,"settings":[]}"#), Err(Bad::NotSettings));
+        assert_eq!(parse(r#"{"app":"ndhvplay settings","version":2,"settings":{"theme":"x"}}"#), Err(Bad::Newer));
+        assert_eq!(parse(r#"{"app":"ndhvplay settings","version":1,"settings":{"session":"x"}}"#), Err(Bad::Empty));
         // A value the app wouldn't have saved fails the file, and names the setting.
         let with = |k: &str, v: &str| {
             let settings = serde_json::json!({ "theme": "x", k: v });
@@ -322,7 +322,7 @@ mod tests {
             assert!(with(k, v).is_ok(), "{k}");
         }
         // Saved by an editor with a byte-order mark, it still reads.
-        assert!(parse("\u{feff}{\"app\":\"ytm-rs settings\",\"version\":1,\"settings\":{\"theme\":\"x\"}}").is_ok());
+        assert!(parse("\u{feff}{\"app\":\"ndhvplay settings\",\"version\":1,\"settings\":{\"theme\":\"x\"}}").is_ok());
     }
 
     #[test]

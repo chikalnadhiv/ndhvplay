@@ -30,15 +30,18 @@ pub fn parse(text: &str) -> Option<Link> {
 }
 
 /// The first link pasted among `events`.
+#[cfg(feature = "desktop")]
 pub fn pasted(events: &[egui::Event]) -> Option<Link> {
     events.iter().find_map(|e| if let egui::Event::Paste(text) = e { parse(text) } else { None })
 }
 
 fn parse_one(word: &str) -> Option<Link> {
     let word = word.trim_matches(['<', '>', '(', ')', '"', '\'', ',', '.', '!', ';']);
+    #[cfg(feature = "desktop")]
     if let Some(code) = crate::deeplink::parse(word) {
         return Some(Link::Jam(code));
     }
+    #[cfg(feature = "desktop")]
     if let Some(id) = crate::themes_site::theme_link(word) {
         return Some(Link::Theme(id));
     }
@@ -188,23 +191,23 @@ mod tests {
 
     #[test]
     fn jams() {
-        assert_eq!(parse("aeri://jam/ABC234"), Some(Link::Jam("ABC234".into())));
+        assert_eq!(parse("ndhvplay://jam/ABC234"), Some(Link::Jam("ABC234".into())));
         assert_eq!(parse("join me: https://aerimusic.app/jam/?c=abc234."), Some(Link::Jam("ABC234".into())));
-        assert_eq!(parse("ytm-rs://jam/ABC234"), Some(Link::Jam("ABC234".into())));
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=abc234"), Some(Link::Jam("ABC234".into())));
+        assert_eq!(parse("ndhvplay://jam/ABC234"), Some(Link::Jam("ABC234".into())));
+        assert_eq!(parse("https://grapedjuice.github.io/ndhvplay/jam/?c=abc234"), Some(Link::Jam("ABC234".into())));
     }
 
     #[test]
     fn themes() {
         let theme = |id: &str| Some(Link::Theme(id.into()));
-        assert_eq!(parse("aeri://theme/midnight-drive"), theme("midnight-drive"));
-        assert_eq!(parse("ytm-rs://theme/midnight-drive"), theme("midnight-drive"));
+        assert_eq!(parse("ndhvplay://theme/midnight-drive"), theme("midnight-drive"));
+        assert_eq!(parse("ndhvplay://theme/midnight-drive"), theme("midnight-drive"));
         assert_eq!(parse("try this one: <https://themes.example/theme/midnight-drive?ref=share>."), theme("midnight-drive"));
-        for other in ["aeri://theme/Midnight", "aeri://show", "ytm-rs://theme/Midnight", "ytm-rs://theme/../x", "ytm-rs://show", "ytm-rs://room/ABC234", "https://evil.example/theme/midnight-drive"] {
+        for other in ["ndhvplay://theme/Midnight", "ndhvplay://show", "ndhvplay://theme/Midnight", "ndhvplay://theme/../x", "ndhvplay://show", "ndhvplay://room/ABC234", "https://evil.example/theme/midnight-drive"] {
             assert_eq!(parse(other), None, "{other}");
         }
         // A jam's link is still a jam's.
-        assert_eq!(parse("ytm-rs://jam/ABC234"), Some(Link::Jam("ABC234".into())));
+        assert_eq!(parse("ndhvplay://jam/ABC234"), Some(Link::Jam("ABC234".into())));
     }
 
     #[test]
