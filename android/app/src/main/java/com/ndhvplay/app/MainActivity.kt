@@ -14,6 +14,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.ComponentActivity
@@ -273,7 +274,7 @@ data class ListeningStatsUi(
 data class AppUpdateInfo(
     val version: String,
     val notes: String,
-    val apkUrl: String?,
+    val apkUrl: String,
     val releaseUrl: String,
     val publishedAt: String,
 )
@@ -651,40 +652,74 @@ private fun compareVersions(remote: String, current: String): Int {
     return 0
 }
 
+private const val ANDROID_RELEASES_API_URL =
+    "https://api.github.com/repos/chikalnadhiv/ndhvplay/releases?per_page=100"
+private const val ANDROID_RELEASE_TAG_PREFIX = "android-v"
+
+private fun getCurrentAppVersion(context: Context): String {
+    return runCatching {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        info.versionName?.takeIf { it.isNotBlank() } ?: "0.5.0"
+    }.getOrDefault("0.5.0")
+}
+
 private fun checkAppUpdate(currentVersion: String): AppUpdateInfo? {
     return runCatching {
-        val conn = (URL("https://api.github.com/repos/chikalnadhiv/ndhvplay/releases/latest").openConnection() as HttpURLConnection).apply {
+        val conn = (URL(ANDROID_RELEASES_API_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8000
             readTimeout = 8000
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "ndhvplay-android/$currentVersion")
         }
-        if (conn.responseCode != 200) return null
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        val json = JSONObject(body)
-        val tag = json.optString("tag_name").removePrefix("v")
-        if (tag.isEmpty() || compareVersions(tag, currentVersion) <= 0) return null
-        val notes = json.optString("body", "")
-        val htmlUrl = json.optString("html_url", "https://github.com/chikalnadhiv/ndhvplay/releases/latest")
-        val published = json.optString("published_at", "").take(10)
-        val assets = json.optJSONArray("assets") ?: JSONArray()
-        var apkUrl: String? = null
-        for (i in 0 until assets.length()) {
-            val a = assets.optJSONObject(i) ?: continue
-            val name = a.optString("name")
-            if (name.endsWith(".apk", ignoreCase = true)) {
-                apkUrl = a.optString("browser_download_url").takeIf { it.isNotEmpty() }
-                break
+        try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val releases = JSONArray(body)
+            var latest: AppUpdateInfo? = null
+            for (i in 0 until releases.length()) {
+                val json = releases.optJSONObject(i) ?: continue
+                if (json.optBoolean("draft", false)) continue
+                val tagName = json.optString("tag_name")
+                if (!tagName.startsWith(ANDROID_RELEASE_TAG_PREFIX, ignoreCase = true)) continue
+                val version = tagName.substring(ANDROID_RELEASE_TAG_PREFIX.length).trim()
+                if (version.isEmpty() || compareVersions(version, currentVersion) <= 0) continue
+
+                val assets = json.optJSONArray("assets") ?: continue
+                var apkUrl: String? = null
+                for (j in 0 until assets.length()) {
+                    val a = assets.optJSONObject(j) ?: continue
+                    val name = a.optString("name")
+                    if (name.endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = a.optString("browser_download_url").takeIf { it.isNotEmpty() }
+                        break
+                    }
+                }
+                if (apkUrl == null) continue
+
+                val candidate = AppUpdateInfo(
+                    version = version,
+                    notes = json.optString("body", ""),
+                    apkUrl = apkUrl,
+                    releaseUrl = json.optString("html_url", "https://github.com/chikalnadhiv/ndhvplay/releases/tag/$tagName"),
+                    publishedAt = json.optString("published_at", "").take(10),
+                )
+                if (latest == null || compareVersions(candidate.version, latest.version) > 0) {
+                    latest = candidate
+                }
             }
+            latest
+        } finally {
+            conn.disconnect()
         }
-        AppUpdateInfo(
-            version = tag,
-            notes = notes,
-            apkUrl = apkUrl,
-            releaseUrl = htmlUrl,
-            publishedAt = published,
-        )
     }.getOrNull()
 }
 
@@ -717,6 +752,35 @@ private fun postUpdateNotification(context: Context, info: AppUpdateInfo) {
     nm.notify(1003, notif)
 }
 
+private fun openConnectionFollowingRedirects(urlString: String, maxRedirects: Int = 5): HttpURLConnection {
+    var currentUrl = URL(urlString)
+    repeat(maxRedirects + 1) {
+        val conn = (currentUrl.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000
+            readTimeout = 30000
+            instanceFollowRedirects = false
+            setRequestProperty("User-Agent", "ndhvplay-android")
+        }
+        val code = conn.responseCode
+        if (code in listOf(
+                HttpURLConnection.HTTP_MOVED_PERM,
+                HttpURLConnection.HTTP_MOVED_TEMP,
+                HttpURLConnection.HTTP_SEE_OTHER,
+                307,
+                308,
+            )
+        ) {
+            val location = conn.getHeaderField("Location")
+            conn.disconnect()
+            if (location.isNullOrBlank()) error("Redirect tanpa header Location (HTTP $code)")
+            currentUrl = URL(currentUrl, location)
+        } else {
+            return conn
+        }
+    }
+    error("Terlalu banyak redirect saat mengunduh APK")
+}
+
 private fun downloadAndInstallApk(
     context: Context,
     apkUrl: String,
@@ -724,26 +788,45 @@ private fun downloadAndInstallApk(
 ): Result<Unit> = runCatching {
     val dir = File(context.cacheDir, "updates").apply { mkdirs() }
     val outFile = File(dir, "ndhvplay-update.apk")
-    val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 15000
-        readTimeout = 30000
-        instanceFollowRedirects = true
-        setRequestProperty("User-Agent", "ndhvplay-android")
-    }
-    val total = conn.contentLengthLong.coerceAtLeast(1L)
-    var downloaded = 0L
-    conn.inputStream.use { input ->
-        FileOutputStream(outFile).use { output ->
-            val buf = ByteArray(16384)
-            while (true) {
-                val read = input.read(buf)
-                if (read <= 0) break
-                output.write(buf, 0, read)
-                downloaded += read
-                onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+    if (outFile.exists()) outFile.delete()
+
+    val conn = openConnectionFollowingRedirects(apkUrl)
+    try {
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            error("Server mengembalikan HTTP $code")
+        }
+        val contentLength = conn.contentLengthLong
+        val total = contentLength.coerceAtLeast(1L)
+        var downloaded = 0L
+        var lastPct = -1
+        conn.inputStream.use { input ->
+            FileOutputStream(outFile).use { output ->
+                val buf = ByteArray(16384)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    output.write(buf, 0, read)
+                    downloaded += read
+                    val progress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    val pct = (progress * 100).toInt()
+                    if (pct != lastPct) {
+                        lastPct = pct
+                        onProgress(progress)
+                    }
+                }
             }
         }
+        if (downloaded <= 0L || (contentLength > 0L && downloaded != contentLength)) {
+            error("Unduhan APK tidak lengkap")
+        }
+    } catch (e: Throwable) {
+        outFile.delete()
+        throw e
+    } finally {
+        conn.disconnect()
     }
+
     val apkUri = FileProvider.getUriForFile(context, "com.ndhvplay.app.fileprovider", outFile)
     val installIntent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(apkUri, "application/vnd.android.package-archive")
@@ -780,25 +863,60 @@ private fun NdhvplayApp(dataDir: String, language: String) {
     var showAuthGate by remember { mutableStateOf(false) }
     var authGateMandatory by remember { mutableStateOf(false) }
 
+    val appVersion = remember(appContext) { getCurrentAppVersion(appContext) }
+    val updateScope = rememberCoroutineScope()
     var pendingUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
-    var latestCheckText by remember { mutableStateOf("Anda menggunakan versi terbaru (0.5.0).") }
+    var latestCheckText by remember { mutableStateOf("Anda menggunakan versi terbaru ($appVersion).") }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateDownloadProgress by remember { mutableStateOf<Float?>(null) }
     var updateErrorMsg by remember { mutableStateOf<String?>(null) }
+
+    val startApkUpdate: (AppUpdateInfo) -> Unit = { info ->
+        if (updateDownloadProgress == null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appContext.packageManager.canRequestPackageInstalls()) {
+                updateErrorMsg = "Izinkan pemasangan aplikasi dari sumber ini di Pengaturan, lalu ketuk Update lagi."
+                runCatching {
+                    appContext.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${appContext.packageName}"),
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }.onFailure {
+                    updateErrorMsg = "Buka Pengaturan dan izinkan pemasangan aplikasi dari sumber tidak dikenal untuk ndhvplay."
+                }
+            } else {
+                updateErrorMsg = null
+                updateDownloadProgress = 0f
+                updateScope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        downloadAndInstallApk(appContext, info.apkUrl) { p ->
+                            updateDownloadProgress = p
+                        }
+                    }
+                    updateDownloadProgress = null
+                    res.onFailure {
+                        updateErrorMsg = "Gagal mengunduh update: ${it.message}"
+                    }
+                }
+            }
+        }
+    }
 
     val runUpdateCheck: () -> Unit = {
         if (!isCheckingUpdate) {
             isCheckingUpdate = true
             updateErrorMsg = null
-            kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
-                val found = withContext(Dispatchers.IO) { checkAppUpdate("0.5.0") }
+            updateScope.launch {
+                val found = withContext(Dispatchers.IO) { checkAppUpdate(appVersion) }
                 isCheckingUpdate = false
                 if (found != null) {
                     pendingUpdate = found
                     latestCheckText = "Pembaruan v${found.version} tersedia!"
                     postUpdateNotification(appContext, found)
                 } else {
-                    latestCheckText = "Anda menggunakan versi terbaru (0.5.0)."
+                    pendingUpdate = null
+                    latestCheckText = "Anda menggunakan versi terbaru ($appVersion)."
                 }
             }
         }
@@ -842,7 +960,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             put("eq_preset", prefs.getString("set_eq_preset", "Flat") ?: "Flat")
         }.toString()
         core.applySettings(initialSettings)
-        val foundUpdate = withContext(Dispatchers.IO) { checkAppUpdate("0.5.0") }
+        val foundUpdate = withContext(Dispatchers.IO) { checkAppUpdate(appVersion) }
         if (foundUpdate != null) {
             pendingUpdate = foundUpdate
             latestCheckText = "Pembaruan v${foundUpdate.version} tersedia!"
@@ -1622,36 +1740,14 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             exit = slideOutVertically(targetOffsetY = { it }),
         ) {
             WhatsNewScreen(
-                currentVersion = "0.5.0",
+                currentVersion = appVersion,
                 statusText = latestCheckText,
                 isChecking = isCheckingUpdate,
                 updateInfo = pendingUpdate,
                 downloadProgress = updateDownloadProgress,
                 errorMsg = updateErrorMsg,
                 onCheckUpdate = runUpdateCheck,
-                onInstallUpdate = { info ->
-                    if (info.apkUrl != null) {
-                        updateErrorMsg = null
-                        updateDownloadProgress = 0f
-                        kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
-                            val res = withContext(Dispatchers.IO) {
-                                downloadAndInstallApk(appContext, info.apkUrl) { p ->
-                                    updateDownloadProgress = p
-                                }
-                            }
-                            updateDownloadProgress = null
-                            res.onFailure {
-                                updateErrorMsg = "Gagal mengunduh update: ${it.message}"
-                            }
-                        }
-                    } else {
-                        appContext.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(info.releaseUrl)).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            },
-                        )
-                    }
-                },
+                onInstallUpdate = startApkUpdate,
                 onBack = { showWhatsNew = false },
             )
         }
@@ -1807,29 +1903,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                 info = info,
                 downloadProgress = updateDownloadProgress,
                 errorMsg = updateErrorMsg,
-                onUpdateClick = {
-                    if (info.apkUrl != null) {
-                        updateErrorMsg = null
-                        updateDownloadProgress = 0f
-                        kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
-                            val res = withContext(Dispatchers.IO) {
-                                downloadAndInstallApk(appContext, info.apkUrl) { p ->
-                                    updateDownloadProgress = p
-                                }
-                            }
-                            updateDownloadProgress = null
-                            res.onFailure {
-                                updateErrorMsg = "Gagal mengunduh update: ${it.message}"
-                            }
-                        }
-                    } else {
-                        appContext.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(info.releaseUrl)).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            },
-                        )
-                    }
-                },
+                onUpdateClick = { startApkUpdate(info) },
             )
         }
 
