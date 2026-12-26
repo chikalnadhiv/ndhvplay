@@ -3,34 +3,33 @@
   <h1>ndhvplay</h1>
   <p><strong>YouTube Music in a fast, native desktop app.</strong></p>
   <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 130 MB of memory while playing.</p>
-  <p>ndhvplay used to be called ndhvplay. This repository, the command and some file names still use that name.</p>
 
   <p>
-    <a href="https://github.com/grapedjuice/ndhvplay/releases/latest"><img src="https://img.shields.io/github/v/release/grapedjuice/ndhvplay?style=flat-square&color=ff4e45" alt="Latest release"></a>
-    <a href="https://github.com/grapedjuice/ndhvplay/releases"><img src="https://img.shields.io/github/downloads/grapedjuice/ndhvplay/total?style=flat-square&color=ff4e45" alt="Downloads"></a>
+    <a href="https://github.com/chikalnadhiv/ndhvplay/releases/latest"><img src="https://img.shields.io/github/v/release/chikalnadhiv/ndhvplay?style=flat-square&color=ff4e45" alt="Latest release"></a>
+    <a href="https://github.com/chikalnadhiv/ndhvplay/releases"><img src="https://img.shields.io/github/downloads/chikalnadhiv/ndhvplay/total?style=flat-square&color=ff4e45" alt="Downloads"></a>
     <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-333?style=flat-square" alt="Platforms">
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/grapedjuice/ndhvplay?style=flat-square&color=333" alt="License: GPL-3.0"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/chikalnadhiv/ndhvplay?style=flat-square&color=333" alt="License: GPL-3.0"></a>
     <a href="https://ko-fi.com/grapedjuice"><img src="https://img.shields.io/badge/Ko--fi-support-ff4e45?style=flat-square&logo=kofi&logoColor=white" alt="Support on Ko-fi"></a>
     <a href="https://discord.gg/wj9ycNgHV6"><img src="https://img.shields.io/badge/Discord-join-5865f2?style=flat-square&logo=discord&logoColor=white" alt="Join the Discord"></a>
   </p>
 
   <p>
     <a href="https://aerimusic.app/">Website</a> ·
-    <a href="https://github.com/grapedjuice/ndhvplay/releases/latest">Download</a> ·
+    <a href="https://github.com/chikalnadhiv/ndhvplay/releases/latest">Download</a> ·
     <a href="#features">Features</a> ·
     <a href="#installation">Installation</a> ·
     <a href="#building-from-source">Build from source</a> ·
-    <a href="https://github.com/grapedjuice/ndhvplay/discussions">Discussions</a> ·
+    <a href="https://github.com/chikalnadhiv/ndhvplay/discussions">Discussions</a> ·
     <a href="https://discord.gg/wj9ycNgHV6">Discord</a>
   </p>
 
   <p>
-    <a href="https://trendshift.io/repositories/297103?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-297103" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/297103" alt="grapedjuice%2Fndhvplay | Trendshift" width="250" height="55"/></a>
+    <a href="https://trendshift.io/repositories/297103?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-297103" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/297103" alt="chikalnadhiv%2Fndhvplay | Trendshift" width="250" height="55"/></a>
   </p>
 </div>
 
 <p align="center">
-  <img src="docs/readme/v3/hero.webp" alt="ndhvplay playing the cure by Olivia Rodrigo with synced lyrics in the Apple Music theme, in front of the Home page, with the mini player floating over both" width="100%">
+  <img src="site/public/img/app/now-playing-1600.webp" alt="ndhvplay Now Playing with synced lyrics" width="100%">
 </p>
 
 ## Why ndhvplay
@@ -125,7 +124,7 @@ Community themes live on [themes.aerimusic.app](https://themes.aerimusic.app), w
 
 ## Installation
 
-Downloads for every platform are on the [latest release](https://github.com/grapedjuice/ndhvplay/releases/latest). Once installed, ndhvplay keeps itself up to date; you can turn this off, or switch to nightly builds, in **Settings › About › Updates**.
+Downloads for every platform are on the [latest release](https://github.com/chikalnadhiv/ndhvplay/releases/latest). Once installed, ndhvplay keeps itself up to date; you can turn this off, or switch to nightly builds, in **Settings › About › Updates**.
 
 File names below start with `ndhvplay`. Each file is also there under the app's old name, starting with `ndhvplay`, so that older versions can update; the two are the same. Releases from before the rename have only the old names.
 
@@ -163,7 +162,7 @@ Sign-ins are kept in your login Keychain. Jam links don't open the app on macOS 
 <summary><b>Linux</b></summary>
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/grapedjuice/ndhvplay/main/linux/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/chikalnadhiv/ndhvplay/main/linux/install.sh | sh
 ```
 
 This installs ndhvplay for your user (no root) in `~/.local/lib/ndhvplay`, with a `ndhvplay` command and an app menu entry. If WebKitGTK, other required libraries or desktop-file-utils (which lets the browser open jam links in the app) are missing, it installs them too (that step asks for your password). You can also download `ndhvplay-<version>-linux-x86_64.tar.gz`, extract it and run `./install.sh`.
@@ -216,7 +215,7 @@ Sign-ins are still kept by the system (Credential Manager, Keychain or your keyr
 You need the [Rust toolchain](https://rustup.rs/).
 
 ```sh
-git clone https://github.com/grapedjuice/ndhvplay.git
+git clone https://github.com/chikalnadhiv/ndhvplay.git
 cd ndhvplay
 ```
 
@@ -278,7 +277,7 @@ The relay in `server/` is a separate Cloudflare Worker, also in Rust ([workers-r
 
 ## Contributing
 
-Found a bug or have an idea? [Open an issue](https://github.com/grapedjuice/ndhvplay/issues). Questions, or a setup to show off? Head to [Discussions](https://github.com/grapedjuice/ndhvplay/discussions), or chat with us on [Discord](https://discord.gg/wj9ycNgHV6). Pull requests are welcome: see [Contributing to ndhvplay](CONTRIBUTING.md) for how. So are translations: see [Translating ndhvplay](TRANSLATING.md).
+Found a bug or have an idea? [Open an issue](https://github.com/chikalnadhiv/ndhvplay/issues). Questions, or a setup to show off? Head to [Discussions](https://github.com/chikalnadhiv/ndhvplay/discussions), or chat with us on [Discord](https://discord.gg/wj9ycNgHV6). Pull requests are welcome: see [Contributing to ndhvplay](CONTRIBUTING.md) for how. So are translations: see [Translating ndhvplay](TRANSLATING.md).
 
 ## License
 
@@ -296,11 +295,11 @@ ndhvplay is licensed under [GPL-3.0](LICENSE).
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=grapedjuice%2Fndhvplay&type=date&legend=bottom-right">
+<a href="https://www.star-history.com/?repos=chikalnadhiv%2Fndhvplay&type=date&legend=bottom-right">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=grapedjuice/ndhvplay&type=date&theme=dark&legend=bottom-right" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=grapedjuice/ndhvplay&type=date&legend=bottom-right" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=grapedjuice/ndhvplay&type=date&legend=bottom-right" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=chikalnadhiv/ndhvplay&type=date&theme=dark&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=chikalnadhiv/ndhvplay&type=date&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=chikalnadhiv/ndhvplay&type=date&legend=bottom-right" />
  </picture>
 </a>
 
@@ -308,8 +307,8 @@ ndhvplay is licensed under [GPL-3.0](LICENSE).
 
 Thanks to everyone who has sent code, features and fixes to ndhvplay.
 
-<a href="https://github.com/grapedjuice/ndhvplay/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=grapedjuice/ndhvplay&columns=20&max=60" alt="Contributors" />
+<a href="https://github.com/chikalnadhiv/ndhvplay/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=chikalnadhiv/ndhvplay&columns=20&max=60" alt="Contributors" />
 </a>
 
-See everyone on the [contributors page](https://github.com/grapedjuice/ndhvplay/graphs/contributors).
+See everyone on the [contributors page](https://github.com/chikalnadhiv/ndhvplay/graphs/contributors).

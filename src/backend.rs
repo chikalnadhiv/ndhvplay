@@ -4149,8 +4149,9 @@ impl Backend {
     /// The moving picture of `video_id`, at most `max_height` tall: visionOS's, or yt-dlp's
     /// where the audio would go past visionOS too (so only signed in).
     #[cfg(not(feature = "desktop"))]
-    async fn video_stream(&self, _video_id: &str, _max_height: u32, _cancel: cancel::Cancel<'_>) -> anyhow::Result<innertube::VideoStream> {
-        anyhow::bail!("video decoding requires desktop feature")
+    async fn video_stream(&self, video_id: &str, max_height: u32, _cancel: cancel::Cancel<'_>) -> anyhow::Result<innertube::VideoStream> {
+        let vd = self.api.visitor_data(false).await?;
+        innertube::video_stream(&self.http(), video_id, &vd, max_height.into()).await
     }
 
     #[cfg(feature = "desktop")]

@@ -1,6 +1,9 @@
 package com.ndhvplay.app
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -19,7 +22,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -111,6 +116,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
@@ -195,6 +201,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Calendar
 import java.util.Locale
 
@@ -251,6 +261,21 @@ data class VideoStreamUi(
     val userAgent: String,
     val width: Int,
     val height: Int,
+)
+
+data class ListeningStatsUi(
+    val totalPlays: Int = 0,
+    val totalSeconds: Long = 0L,
+    val topArtists: List<Pair<String, Int>> = emptyList(),
+    val topTracks: List<Pair<TrackItem, Int>> = emptyList(),
+)
+
+data class AppUpdateInfo(
+    val version: String,
+    val notes: String,
+    val apkUrl: String?,
+    val releaseUrl: String,
+    val publishedAt: String,
 )
 
 private enum class MobileTab { Home, Explore, Library }
@@ -321,7 +346,33 @@ class MainActivity : ComponentActivity() {
 
 private fun bestThumbUrl(thumbs: JSONArray?): String? {
     if (thumbs == null || thumbs.length() == 0) return null
-    return thumbs.optJSONObject(thumbs.length() - 1)?.optString("url")?.takeIf { it.isNotEmpty() }
+    var bestUrl: String? = null
+    var bestWidth = -1
+    for (i in 0 until thumbs.length()) {
+        val obj = thumbs.optJSONObject(i) ?: continue
+        val url = obj.optString("url").takeIf { it.isNotEmpty() } ?: continue
+        val w = obj.optInt("width", 0)
+        if (w >= bestWidth) {
+            bestWidth = w
+            bestUrl = url
+        }
+    }
+    return bestUrl
+}
+
+private fun highResThumbUrl(url: String?): String? {
+    if (url.isNullOrEmpty()) return null
+    if (url.contains("googleusercontent.com") || url.contains("ggpht.com")) {
+        return url
+            .replace(Regex("=w\\d+-h\\d+[^&?]*"), "=w720-h720-l90-rj")
+            .replace(Regex("=s\\d+[^&?]*"), "=s720")
+    }
+    if (url.contains("ytimg.com/vi/")) {
+        return url
+            .replace("/default.jpg", "/hqdefault.jpg")
+            .replace("/mqdefault.jpg", "/hqdefault.jpg")
+    }
+    return url
 }
 
 private fun parseTrack(t: JSONObject?): TrackItem? {
@@ -510,6 +561,197 @@ private fun loadLastTrack(context: Context): TrackItem? {
     }.getOrNull()
 }
 
+private fun loadListeningStats(context: Context): ListeningStatsUi {
+    val prefs = context.getSharedPreferences("ndhvplay_prefs", Context.MODE_PRIVATE)
+    val totalPlays = prefs.getInt("songs_played_count", 0)
+    val raw = prefs.getString("listening_stats_json", null) ?: return ListeningStatsUi(totalPlays = totalPlays)
+    return runCatching {
+        val obj = JSONObject(raw)
+        val totalSec = obj.optLong("totalSeconds", 0L)
+        val artistsObj = obj.optJSONObject("artists") ?: JSONObject()
+        val artists = mutableListOf<Pair<String, Int>>()
+        val keys = artistsObj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            artists.add(k to artistsObj.optInt(k, 0))
+        }
+        val tracksArr = obj.optJSONArray("tracks") ?: JSONArray()
+        val tracks = mutableListOf<Pair<TrackItem, Int>>()
+        for (i in 0 until tracksArr.length()) {
+            val t = tracksArr.optJSONObject(i) ?: continue
+            val item = TrackItem(
+                id = t.optString("id"),
+                title = t.optString("title"),
+                artist = t.optString("artist"),
+                durationSec = t.optInt("durationSec", -1).takeIf { it >= 0 },
+                thumbUrl = t.optString("thumbUrl").takeIf { it.isNotEmpty() },
+                playable = true,
+            )
+            tracks.add(item to t.optInt("count", 1))
+        }
+        ListeningStatsUi(
+            totalPlays = totalPlays.coerceAtLeast(tracks.sumOf { it.second }),
+            totalSeconds = totalSec,
+            topArtists = artists.sortedByDescending { it.second }.take(8),
+            topTracks = tracks.sortedByDescending { it.second }.take(15),
+        )
+    }.getOrDefault(ListeningStatsUi(totalPlays = totalPlays))
+}
+
+private fun recordTrackPlayStats(context: Context, track: TrackItem): ListeningStatsUi {
+    val prefs = context.getSharedPreferences("ndhvplay_prefs", Context.MODE_PRIVATE)
+    val raw = prefs.getString("listening_stats_json", null)
+    val obj = runCatching { if (raw != null) JSONObject(raw) else JSONObject() }.getOrDefault(JSONObject())
+    val totalSec = obj.optLong("totalSeconds", 0L) + (track.durationSec?.toLong() ?: 180L)
+    obj.put("totalSeconds", totalSec)
+
+    val artistsObj = obj.optJSONObject("artists") ?: JSONObject()
+    val artistName = track.artist.trim()
+    if (artistName.isNotEmpty()) {
+        artistsObj.put(artistName, artistsObj.optInt(artistName, 0) + 1)
+    }
+    obj.put("artists", artistsObj)
+
+    val tracksArr = obj.optJSONArray("tracks") ?: JSONArray()
+    var found = false
+    for (i in 0 until tracksArr.length()) {
+        val t = tracksArr.optJSONObject(i) ?: continue
+        if (t.optString("id") == track.id) {
+            t.put("count", t.optInt("count", 1) + 1)
+            found = true
+            break
+        }
+    }
+    if (!found) {
+        tracksArr.put(
+            JSONObject().apply {
+                put("id", track.id)
+                put("title", track.title)
+                put("artist", track.artist)
+                put("durationSec", track.durationSec ?: -1)
+                put("thumbUrl", track.thumbUrl ?: "")
+                put("count", 1)
+            },
+        )
+    }
+    obj.put("tracks", tracksArr)
+    prefs.edit().putString("listening_stats_json", obj.toString()).apply()
+    return loadListeningStats(context)
+}
+
+private fun compareVersions(remote: String, current: String): Int {
+    val rParts = remote.trim().removePrefix("v").split("-", "+")[0].split(".").map { it.toIntOrNull() ?: 0 }
+    val cParts = current.trim().removePrefix("v").split("-", "+")[0].split(".").map { it.toIntOrNull() ?: 0 }
+    val len = maxOf(rParts.size, cParts.size)
+    for (i in 0 until len) {
+        val r = rParts.getOrElse(i) { 0 }
+        val c = cParts.getOrElse(i) { 0 }
+        if (r != c) return r.compareTo(c)
+    }
+    return 0
+}
+
+private fun checkAppUpdate(currentVersion: String): AppUpdateInfo? {
+    return runCatching {
+        val conn = (URL("https://api.github.com/repos/chikalnadhiv/ndhvplay/releases/latest").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "ndhvplay-android/$currentVersion")
+        }
+        if (conn.responseCode != 200) return null
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(body)
+        val tag = json.optString("tag_name").removePrefix("v")
+        if (tag.isEmpty() || compareVersions(tag, currentVersion) <= 0) return null
+        val notes = json.optString("body", "")
+        val htmlUrl = json.optString("html_url", "https://github.com/chikalnadhiv/ndhvplay/releases/latest")
+        val published = json.optString("published_at", "").take(10)
+        val assets = json.optJSONArray("assets") ?: JSONArray()
+        var apkUrl: String? = null
+        for (i in 0 until assets.length()) {
+            val a = assets.optJSONObject(i) ?: continue
+            val name = a.optString("name")
+            if (name.endsWith(".apk", ignoreCase = true)) {
+                apkUrl = a.optString("browser_download_url").takeIf { it.isNotEmpty() }
+                break
+            }
+        }
+        AppUpdateInfo(
+            version = tag,
+            notes = notes,
+            apkUrl = apkUrl,
+            releaseUrl = htmlUrl,
+            publishedAt = published,
+        )
+    }.getOrNull()
+}
+
+private fun postUpdateNotification(context: Context, info: AppUpdateInfo) {
+    val nm = context.getSystemService(NotificationManager::class.java) ?: return
+    val channelId = "ndhvplay_updates"
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (nm.getNotificationChannel(channelId) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(channelId, "Pembaruan Aplikasi", NotificationManager.IMPORTANCE_HIGH),
+            )
+        }
+    }
+    val pi = PendingIntent.getActivity(
+        context,
+        2001,
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    val notif = NotificationCompat.Builder(context, channelId)
+        .setSmallIcon(R.drawable.ic_stat_ndhvplay)
+        .setContentTitle("Pembaruan ndhvplay v${info.version} tersedia")
+        .setContentText("Ketuk untuk memperbarui aplikasi ke versi terbaru.")
+        .setContentIntent(pi)
+        .setAutoCancel(true)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .build()
+    nm.notify(1003, notif)
+}
+
+private fun downloadAndInstallApk(
+    context: Context,
+    apkUrl: String,
+    onProgress: (Float) -> Unit,
+): Result<Unit> = runCatching {
+    val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+    val outFile = File(dir, "ndhvplay-update.apk")
+    val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 15000
+        readTimeout = 30000
+        instanceFollowRedirects = true
+        setRequestProperty("User-Agent", "ndhvplay-android")
+    }
+    val total = conn.contentLengthLong.coerceAtLeast(1L)
+    var downloaded = 0L
+    conn.inputStream.use { input ->
+        FileOutputStream(outFile).use { output ->
+            val buf = ByteArray(16384)
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                output.write(buf, 0, read)
+                downloaded += read
+                onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+            }
+        }
+    }
+    val apkUri = FileProvider.getUriForFile(context, "com.ndhvplay.app.fileprovider", outFile)
+    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(apkUri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(installIntent)
+}
+
 private fun formatMs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
     return "%d:%02d".format(totalSec / 60L, totalSec % 60L)
@@ -534,8 +776,33 @@ private fun NdhvplayApp(dataDir: String, language: String) {
 
     var authUser by remember { mutableStateOf<AuthUserUi?>(null) }
     var songsPlayedCount by remember { mutableIntStateOf(prefs.getInt("songs_played_count", 0)) }
+    var listeningStats by remember { mutableStateOf(loadListeningStats(appContext)) }
     var showAuthGate by remember { mutableStateOf(false) }
     var authGateMandatory by remember { mutableStateOf(false) }
+
+    var pendingUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var latestCheckText by remember { mutableStateOf("Anda menggunakan versi terbaru (0.5.0).") }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadProgress by remember { mutableStateOf<Float?>(null) }
+    var updateErrorMsg by remember { mutableStateOf<String?>(null) }
+
+    val runUpdateCheck: () -> Unit = {
+        if (!isCheckingUpdate) {
+            isCheckingUpdate = true
+            updateErrorMsg = null
+            kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+                val found = withContext(Dispatchers.IO) { checkAppUpdate("0.5.0") }
+                isCheckingUpdate = false
+                if (found != null) {
+                    pendingUpdate = found
+                    latestCheckText = "Pembaruan v${found.version} tersedia!"
+                    postUpdateNotification(appContext, found)
+                } else {
+                    latestCheckText = "Anda menggunakan versi terbaru (0.5.0)."
+                }
+            }
+        }
+    }
 
     LaunchedEffect(core) {
         val statusRaw = withContext(Dispatchers.IO) { core.authStatusJson() }
@@ -575,6 +842,12 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             put("eq_preset", prefs.getString("set_eq_preset", "Flat") ?: "Flat")
         }.toString()
         core.applySettings(initialSettings)
+        val foundUpdate = withContext(Dispatchers.IO) { checkAppUpdate("0.5.0") }
+        if (foundUpdate != null) {
+            pendingUpdate = foundUpdate
+            latestCheckText = "Pembaruan v${foundUpdate.version} tersedia!"
+            postUpdateNotification(appContext, foundUpdate)
+        }
     }
 
     DisposableEffect(core) {
@@ -589,6 +862,9 @@ private fun NdhvplayApp(dataDir: String, language: String) {
     var showSettings by remember { mutableStateOf(false) }
     var showProfileDrawer by remember { mutableStateOf(false) }
     var showListenTogether by remember { mutableStateOf(false) }
+    var showListeningStats by remember { mutableStateOf(false) }
+    var showWhatsNew by remember { mutableStateOf(false) }
+    var showSignOutDialog by remember { mutableStateOf(false) }
     var showExitDialog by remember { mutableStateOf(false) }
 
     var jamCode by remember { mutableStateOf<String?>(null) }
@@ -665,6 +941,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             } else {
                 songsPlayedCount += 1
                 prefs.edit().putInt("songs_played_count", songsPlayedCount).apply()
+                listeningStats = recordTrackPlayStats(appContext, item)
                 generation += 1
                 currentTrack = item
                 saveLastTrack(appContext, item)
@@ -689,11 +966,14 @@ private fun NdhvplayApp(dataDir: String, language: String) {
 
     BackHandler(enabled = true) {
         when {
+            showSignOutDialog -> showSignOutDialog = false
             showExitDialog -> showExitDialog = false
             trackToAdd != null -> trackToAdd = null
             showCreatePlaylistDialog -> showCreatePlaylistDialog = false
             showNowPlaying -> showNowPlaying = false
             showSettings -> showSettings = false
+            showListeningStats -> showListeningStats = false
+            showWhatsNew -> showWhatsNew = false
             showListenTogether -> showListenTogether = false
             showProfileDrawer -> showProfileDrawer = false
             showSearch -> showSearch = false
@@ -1297,6 +1577,15 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                         activeTab = MobileTab.Library
                         selectedPlaylistId = null
                     },
+                    onOpenStats = {
+                        showProfileDrawer = false
+                        listeningStats = loadListeningStats(appContext)
+                        showListeningStats = true
+                    },
+                    onOpenWhatsNew = {
+                        showProfileDrawer = false
+                        showWhatsNew = true
+                    },
                     onOpenListenTogether = {
                         showProfileDrawer = false
                         showListenTogether = true
@@ -1306,12 +1595,65 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                         showSettings = true
                     },
                     onSignOut = {
-                        core.authSignOut()
-                        authUser = null
-                        showProfileDrawer = false
+                        showSignOutDialog = true
                     },
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = showListeningStats,
+            enter = slideInVertically(initialOffsetY = { it }),
+            exit = slideOutVertically(targetOffsetY = { it }),
+        ) {
+            ListeningStatsScreen(
+                stats = listeningStats,
+                onPlay = {
+                    showListeningStats = false
+                    playItem(it)
+                },
+                onBack = { showListeningStats = false },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showWhatsNew,
+            enter = slideInVertically(initialOffsetY = { it }),
+            exit = slideOutVertically(targetOffsetY = { it }),
+        ) {
+            WhatsNewScreen(
+                currentVersion = "0.5.0",
+                statusText = latestCheckText,
+                isChecking = isCheckingUpdate,
+                updateInfo = pendingUpdate,
+                downloadProgress = updateDownloadProgress,
+                errorMsg = updateErrorMsg,
+                onCheckUpdate = runUpdateCheck,
+                onInstallUpdate = { info ->
+                    if (info.apkUrl != null) {
+                        updateErrorMsg = null
+                        updateDownloadProgress = 0f
+                        kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+                            val res = withContext(Dispatchers.IO) {
+                                downloadAndInstallApk(appContext, info.apkUrl) { p ->
+                                    updateDownloadProgress = p
+                                }
+                            }
+                            updateDownloadProgress = null
+                            res.onFailure {
+                                updateErrorMsg = "Gagal mengunduh update: ${it.message}"
+                            }
+                        }
+                    } else {
+                        appContext.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(info.releaseUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            },
+                        )
+                    }
+                },
+                onBack = { showWhatsNew = false },
+            )
         }
 
         AnimatedVisibility(
@@ -1392,8 +1734,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                     showAuthGate = true
                 },
                 onSignOut = {
-                    core.authSignOut()
-                    authUser = null
+                    showSignOutDialog = true
                 },
                 onReloadHome = {
                     isHomeLoading = true
@@ -1461,6 +1802,37 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             }
         }
 
+        pendingUpdate?.let { info ->
+            MandatoryUpdateDialog(
+                info = info,
+                downloadProgress = updateDownloadProgress,
+                errorMsg = updateErrorMsg,
+                onUpdateClick = {
+                    if (info.apkUrl != null) {
+                        updateErrorMsg = null
+                        updateDownloadProgress = 0f
+                        kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+                            val res = withContext(Dispatchers.IO) {
+                                downloadAndInstallApk(appContext, info.apkUrl) { p ->
+                                    updateDownloadProgress = p
+                                }
+                            }
+                            updateDownloadProgress = null
+                            res.onFailure {
+                                updateErrorMsg = "Gagal mengunduh update: ${it.message}"
+                            }
+                        }
+                    } else {
+                        appContext.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(info.releaseUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+
         if (showAuthGate) {
             AuthGateDialog(
                 mandatory = authGateMandatory,
@@ -1480,6 +1852,91 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                     if (!authGateMandatory) showAuthGate = false
                 },
             )
+        }
+
+        if (showSignOutDialog) {
+            Dialog(
+                onDismissRequest = { showSignOutDialog = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF14131A),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp)
+                        .border(1.dp, Hairline, RoundedCornerShape(24.dp)),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(AccentColor.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = null,
+                                tint = AccentColor,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Keluar dari akun?",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Anda harus masuk kembali untuk mendengarkan lagu jika batas mode tamu telah tercapai.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextDim,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(22.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { showSignOutDialog = false },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp),
+                            ) {
+                                Text("Batal", color = TextPrimary, fontWeight = FontWeight.Medium)
+                            }
+                            Button(
+                                onClick = {
+                                    core.authSignOut()
+                                    authUser = null
+                                    showSignOutDialog = false
+                                    showProfileDrawer = false
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AccentColor,
+                                    contentColor = Color.White,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp),
+                            ) {
+                                Text("Sign out", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if (showExitDialog) {
@@ -1825,7 +2282,28 @@ private fun SearchSpotifyView(
     onPlay: (TrackItem) -> Unit,
     onAddToPlaylist: (TrackItem) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxSize().imePadding()) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+    val resultsListState = rememberLazyListState()
+    LaunchedEffect(resultsListState.isScrollInProgress) {
+        if (resultsListState.isScrollInProgress) {
+            dismissKeyboard()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = dismissKeyboard,
+            ),
+    ) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
@@ -1854,7 +2332,10 @@ private fun SearchSpotifyView(
                 singleLine = true,
                 shape = RoundedCornerShape(21.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                keyboardActions = KeyboardActions(onSearch = {
+                    dismissKeyboard()
+                    onSearch()
+                }),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = SurfaceCard,
                     unfocusedContainerColor = SurfaceGlass,
@@ -1891,6 +2372,7 @@ private fun SearchSpotifyView(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
+                                    dismissKeyboard()
                                     onQueryChange(term)
                                     onSearch()
                                 }
@@ -1909,7 +2391,14 @@ private fun SearchSpotifyView(
                     if (suggestHits.isNotEmpty()) {
                         item { SectionHeader("Top matches") }
                         items(suggestHits, key = { "hit_${it.id}_${it.title}" }) { hit ->
-                            TrackRow(track = hit, onClick = { onPlay(hit) }, onAddToPlaylist = if (hit.playable) ({ onAddToPlaylist(hit) }) else null)
+                            TrackRow(
+                                track = hit,
+                                onClick = {
+                                    dismissKeyboard()
+                                    onPlay(hit)
+                                },
+                                onAddToPlaylist = if (hit.playable) ({ onAddToPlaylist(hit) }) else null,
+                            )
                         }
                     }
                     if (suggestTerms.isNotEmpty()) {
@@ -1920,6 +2409,7 @@ private fun SearchSpotifyView(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
+                                        dismissKeyboard()
                                         onQueryChange(term)
                                         onSearch()
                                     }
@@ -1943,7 +2433,10 @@ private fun SearchSpotifyView(
                 items(SearchFilter.entries) { f ->
                     FilterChip(
                         selected = filter == f,
-                        onClick = { onFilterChange(f) },
+                        onClick = {
+                            dismissKeyboard()
+                            onFilterChange(f)
+                        },
                         label = { Text(f.label) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = TextPrimary,
@@ -1956,6 +2449,7 @@ private fun SearchSpotifyView(
             }
 
             LazyColumn(
+                state = resultsListState,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1963,31 +2457,63 @@ private fun SearchSpotifyView(
                 if ((filter == SearchFilter.All || filter == SearchFilter.Songs) && tracks.isNotEmpty()) {
                     item { SectionHeader("Songs") }
                     items(tracks, key = { "song_${it.id}" }) { track ->
-                        TrackRow(track = track, onClick = { onPlay(track) }, onAddToPlaylist = { onAddToPlaylist(track) })
+                        TrackRow(
+                            track = track,
+                            onClick = {
+                                dismissKeyboard()
+                                onPlay(track)
+                            },
+                            onAddToPlaylist = { onAddToPlaylist(track) },
+                        )
                     }
                 }
                 if ((filter == SearchFilter.All || filter == SearchFilter.Albums) && albums.isNotEmpty()) {
                     item { SectionHeader("Albums") }
                     items(albums, key = { "alb_${it.id}_${it.title}" }) { alb ->
-                        TrackRow(track = alb, onClick = { onPlay(alb) })
+                        TrackRow(
+                            track = alb,
+                            onClick = {
+                                dismissKeyboard()
+                                onPlay(alb)
+                            },
+                        )
                     }
                 }
                 if ((filter == SearchFilter.All || filter == SearchFilter.Artists) && artists.isNotEmpty()) {
                     item { SectionHeader("Artists") }
                     items(artists, key = { "art_${it.id}_${it.title}" }) { art ->
-                        TrackRow(track = art, onClick = { onPlay(art) })
+                        TrackRow(
+                            track = art,
+                            onClick = {
+                                dismissKeyboard()
+                                onPlay(art)
+                            },
+                        )
                     }
                 }
                 if ((filter == SearchFilter.All || filter == SearchFilter.Playlists) && playlists.isNotEmpty()) {
                     item { SectionHeader("Playlists") }
                     items(playlists, key = { "pl_${it.id}_${it.title}" }) { pl ->
-                        TrackRow(track = pl, onClick = { onPlay(pl) })
+                        TrackRow(
+                            track = pl,
+                            onClick = {
+                                dismissKeyboard()
+                                onPlay(pl)
+                            },
+                        )
                     }
                 }
                 if ((filter == SearchFilter.All || filter == SearchFilter.Videos) && videos.isNotEmpty()) {
                     item { SectionHeader("Videos") }
                     items(videos, key = { "vid_${it.id}" }) { track ->
-                        TrackRow(track = track, onClick = { onPlay(track) }, onAddToPlaylist = { onAddToPlaylist(track) })
+                        TrackRow(
+                            track = track,
+                            onClick = {
+                                dismissKeyboard()
+                                onPlay(track)
+                            },
+                            onAddToPlaylist = { onAddToPlaylist(track) },
+                        )
                     }
                 }
             }
@@ -2384,6 +2910,8 @@ private fun ProfileDrawerOverlay(
     onClose: () -> Unit,
     onSwitchAccount: () -> Unit,
     onOpenRecent: () -> Unit,
+    onOpenStats: () -> Unit,
+    onOpenWhatsNew: () -> Unit,
     onOpenListenTogether: () -> Unit,
     onOpenSettings: () -> Unit,
     onSignOut: () -> Unit,
@@ -2497,7 +3025,7 @@ private fun ProfileDrawerOverlay(
                 icon = Icons.Rounded.ShowChart,
                 title = "Statistik mendengarkan",
                 subtitle = "$songsPlayedCount lagu diputar",
-                onClick = {},
+                onClick = onOpenStats,
             )
             ProfileDrawerMenuRow(
                 icon = Icons.Rounded.History,
@@ -2508,8 +3036,8 @@ private fun ProfileDrawerOverlay(
             ProfileDrawerMenuRow(
                 icon = Icons.Rounded.Campaign,
                 title = "Info Terkini",
-                subtitle = "ndhvplay 0.5.0",
-                onClick = onOpenSettings,
+                subtitle = "ndhvplay 0.5.0 • Cek pembaruan",
+                onClick = onOpenWhatsNew,
             )
             ProfileDrawerMenuRow(
                 icon = Icons.Rounded.Group,
@@ -2594,6 +3122,379 @@ private fun ProfileDrawerMenuRow(
             Text(title, style = MaterialTheme.typography.bodyLarge, color = tint)
             if (!subtitle.isNullOrEmpty()) {
                 Text(subtitle, style = MaterialTheme.typography.labelSmall, color = TextDim)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListeningStatsScreen(
+    stats: ListeningStatsUi,
+    onPlay: (TrackItem) -> Unit,
+    onBack: () -> Unit,
+) {
+    val totalMin = (stats.totalSeconds / 60L).coerceAtLeast(0L)
+    val hours = totalMin / 60L
+    val mins = totalMin % 60L
+    val timeLabel = if (hours > 0) "${hours}j ${mins}m" else "${mins} menit"
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgObsidian)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+            }
+            Text(
+                text = "Statistik mendengarkan",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = TextPrimary,
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SurfaceCard,
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(1.dp, Hairline, RoundedCornerShape(14.dp)),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text("Total Lagu", style = MaterialTheme.typography.labelMedium, color = TextDim)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "${stats.totalPlays}",
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                color = AccentColor,
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SurfaceCard,
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(1.dp, Hairline, RoundedCornerShape(14.dp)),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text("Estimasi Waktu", style = MaterialTheme.typography.labelMedium, color = TextDim)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = timeLabel,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (stats.topArtists.isNotEmpty()) {
+                item { SectionHeader("Artis Teratas") }
+                items(stats.topArtists.size) { idx ->
+                    val (artist, count) = stats.topArtists[idx]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SurfaceCard.copy(alpha = 0.7f))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "#${idx + 1}",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = AccentColor,
+                            modifier = Modifier.width(34.dp),
+                        )
+                        Text(
+                            text = artist,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "$count× diputar",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextDim,
+                        )
+                    }
+                }
+            }
+
+            if (stats.topTracks.isNotEmpty()) {
+                item { SectionHeader("Lagu Paling Sering Diputar") }
+                items(stats.topTracks, key = { "stat_${it.first.id}" }) { (track, count) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SurfaceGlass.copy(alpha = 0.65f))
+                            .clickable { onPlay(track) }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TrackThumbnail(
+                            url = track.thumbUrl,
+                            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(6.dp)),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (track.artist.isNotEmpty()) {
+                                Text(
+                                    text = track.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextDim,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Text(
+                            text = "$count×",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = AccentColor,
+                        )
+                    }
+                }
+            } else {
+                item {
+                    Text(
+                        text = "Putar beberapa lagu untuk melihat statistik mendengarkan Anda.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextDim,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WhatsNewScreen(
+    currentVersion: String,
+    statusText: String,
+    isChecking: Boolean,
+    updateInfo: AppUpdateInfo?,
+    downloadProgress: Float?,
+    errorMsg: String?,
+    onCheckUpdate: () -> Unit,
+    onInstallUpdate: (AppUpdateInfo) -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgObsidian)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+            }
+            Text(
+                text = "Info Terkini & Pembaruan",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = TextPrimary,
+            )
+        }
+
+        SettingsCardGroup(title = "Status Aplikasi") {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("ndhvplay v$currentVersion", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+                Text(statusText, style = MaterialTheme.typography.bodySmall, color = if (updateInfo != null) AccentColor else TextDim)
+
+                if (downloadProgress != null) {
+                    LinearProgressIndicator(
+                        progress = { downloadProgress },
+                        color = AccentColor,
+                        trackColor = SurfaceGlass,
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    )
+                    Text("Mengunduh pembaruan... ${(downloadProgress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = TextDim)
+                }
+
+                errorMsg?.let { err ->
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = AccentColor)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = onCheckUpdate, enabled = !isChecking && downloadProgress == null) {
+                        if (isChecking) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = TextPrimary)
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text("Cek Pembaruan", color = TextPrimary)
+                    }
+                    if (updateInfo != null) {
+                        Button(
+                            onClick = { onInstallUpdate(updateInfo) },
+                            enabled = downloadProgress == null,
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentColor),
+                        ) {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Update v${updateInfo.version}")
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingsCardGroup(title = if (updateInfo != null) "Catatan Rilis v${updateInfo.version}" else "Apa yang baru di v$currentVersion") {
+            Text(
+                text = updateInfo?.notes?.ifBlank { "Pembaruan aplikasi tersedia." }
+                    ?: "• Karaoke lirik berjalan per kata\n• Listen together (Jam) sinkronisasi real-time\n• Pemutar video tersinkronisasi di Now Playing\n• Statistik mendengarkan & sistem pembaruan dalam aplikasi",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextDim,
+                modifier = Modifier.padding(14.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MandatoryUpdateDialog(
+    info: AppUpdateInfo,
+    downloadProgress: Float?,
+    errorMsg: String?,
+    onUpdateClick: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xFF14131A),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .border(1.dp, Hairline, RoundedCornerShape(24.dp)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(AccentColor.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = AccentColor,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "Pembaruan Wajib Tersedia",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Versi terbaru ndhvplay v${info.version} telah dirilis. Anda harus memperbarui aplikasi sebelum dapat melanjutkan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextDim,
+                    textAlign = TextAlign.Center,
+                )
+                if (info.notes.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = info.notes.take(260),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextDim,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SurfaceGlass)
+                            .padding(10.dp),
+                    )
+                }
+                if (downloadProgress != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    LinearProgressIndicator(
+                        progress = { downloadProgress },
+                        color = AccentColor,
+                        trackColor = SurfaceGlass,
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Mengunduh APK... ${(downloadProgress * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextDim,
+                    )
+                }
+                errorMsg?.let { err ->
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = AccentColor, textAlign = TextAlign.Center)
+                }
+                Spacer(modifier = Modifier.height(20.dp))
+                Button(
+                    onClick = onUpdateClick,
+                    enabled = downloadProgress == null,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AccentColor,
+                        contentColor = Color.White,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                ) {
+                    Text(
+                        text = if (downloadProgress != null) "Mengunduh..." else "Update Sekarang",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    )
+                }
             }
         }
     }
@@ -4495,7 +5396,8 @@ private fun NowPlayingScreen(
                     } else {
                         Box(contentAlignment = Alignment.Center) {
                             TrackThumbnail(
-                                url = track.thumbUrl,
+                                url = highResThumbUrl(track.thumbUrl),
+                                contentScale = if (track.thumbUrl?.contains("ytimg.com") == true) ContentScale.Fit else ContentScale.Crop,
                                 modifier = Modifier
                                     .sizeIn(maxWidth = 360.dp, maxHeight = 360.dp)
                                     .fillMaxWidth(0.92f)
@@ -4526,7 +5428,8 @@ private fun NowPlayingScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     TrackThumbnail(
-                        url = track.thumbUrl,
+                        url = highResThumbUrl(track.thumbUrl),
+                        contentScale = if (track.thumbUrl?.contains("ytimg.com") == true) ContentScale.Fit else ContentScale.Crop,
                         modifier = Modifier
                             .sizeIn(maxWidth = 360.dp, maxHeight = 360.dp)
                             .fillMaxWidth(0.92f)
@@ -4758,12 +5661,16 @@ private fun AddToPlaylistDialog(
 }
 
 @Composable
-private fun TrackThumbnail(url: String?, modifier: Modifier = Modifier) {
+private fun TrackThumbnail(
+    url: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
     if (url != null) {
         AsyncImage(
             model = url,
             contentDescription = null,
-            contentScale = ContentScale.Crop,
+            contentScale = contentScale,
             modifier = modifier.background(SurfaceCard),
         )
     } else {

@@ -112,7 +112,7 @@ const ROWS = [
       "Full artist pages with top songs, albums, singles and radio.",
       "Charts, new releases, and instant search across everything.",
     ],
-    img: "/img/app/home-tall-1440.webp",
+    img: "/img/app/home-tall-ndhvplay.jpg",
     alt: "ndhvplay home feed with mood filters and mixes",
     flip: true,
   },
