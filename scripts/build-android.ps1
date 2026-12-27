@@ -44,10 +44,13 @@ Set-Item -Path "env:CARGO_TARGET_${upperTarget}_RUSTFLAGS" -Value "-L $sysrootLi
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $dotEnv = Join-Path $repoRoot ".env"
-if (-not $env:NEON_AUTH_BASE_URL -and (Test-Path $dotEnv)) {
+if (Test-Path $dotEnv) {
     Get-Content $dotEnv | ForEach-Object {
-        if ($_ -match '^NEON_AUTH_BASE_URL="?([^"\r\n]+)"?') {
+        if (-not $env:NEON_AUTH_BASE_URL -and $_ -match '^NEON_AUTH_BASE_URL="?([^"\r\n]+)"?') {
             $env:NEON_AUTH_BASE_URL = $matches[1]
+        }
+        if (-not $env:NDHVPLAY_AUTH_API_URL -and $_ -match '^NDHVPLAY_AUTH_API_URL="?([^"\r\n]+)"?') {
+            $env:NDHVPLAY_AUTH_API_URL = $matches[1]
         }
     }
 }

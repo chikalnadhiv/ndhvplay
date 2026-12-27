@@ -2,6 +2,50 @@ import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { getPool } from "@/lib/db";
 
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    if (!(await isAdminAuthenticated())) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const { id } = await context.params;
+    const pool = getPool();
+
+    const userRes = await pool.query(
+      `SELECT id, name, email, role, COALESCE(banned, false) AS banned, "banReason", "createdAt"
+       FROM neon_auth."user" WHERE id = $1 LIMIT 1`,
+      [id]
+    );
+    if (userRes.rows.length === 0) {
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS ndhvplay_user_sync (
+        user_id TEXT PRIMARY KEY,
+        data JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+
+    const syncRes = await pool.query(
+      `SELECT data, updated_at FROM ndhvplay_user_sync WHERE user_id = $1 LIMIT 1`,
+      [id]
+    );
+
+    return NextResponse.json({
+      user: userRes.rows[0],
+      syncData: syncRes.rows[0]?.data ?? null,
+      syncUpdatedAt: syncRes.rows[0]?.updated_at ?? null,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Database error";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }

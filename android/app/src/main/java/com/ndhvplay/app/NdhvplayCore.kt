@@ -30,6 +30,8 @@ internal interface NdhvplayNative : Library {
     fun ndhvplay_auth_sign_up_json(session: Pointer?, name: String, email: String, password: String): Pointer?
     fun ndhvplay_auth_verify_json(session: Pointer?): Pointer?
     fun ndhvplay_auth_sign_out(session: Pointer?)
+    fun ndhvplay_user_sync_pull_json(session: Pointer?): Pointer?
+    fun ndhvplay_user_sync_push_json(session: Pointer?, payloadJson: String): Pointer?
     fun ndhvplay_jam_start_json(session: Pointer?, name: String): Pointer?
     fun ndhvplay_jam_join_json(session: Pointer?, code: String, name: String): Pointer?
     fun ndhvplay_jam_leave(session: Pointer?, endRoom: Boolean)
@@ -92,6 +94,9 @@ class NdhvplayCore(
         takeString(native.ndhvplay_auth_sign_up_json(session, name, email, password))
     fun authVerifyJson(): String? = takeString(native.ndhvplay_auth_verify_json(session))
     fun authSignOut() = native.ndhvplay_auth_sign_out(session)
+    fun userSyncPullJson(): String? = takeString(native.ndhvplay_user_sync_pull_json(session))
+    fun userSyncPushJson(payloadJson: String): String? =
+        takeString(native.ndhvplay_user_sync_push_json(session, payloadJson))
     fun jamStartJson(name: String): String? = takeString(native.ndhvplay_jam_start_json(session, name))
     fun jamJoinJson(code: String, name: String): String? = takeString(native.ndhvplay_jam_join_json(session, code, name))
     fun jamLeave(endRoom: Boolean) = native.ndhvplay_jam_leave(session, endRoom)

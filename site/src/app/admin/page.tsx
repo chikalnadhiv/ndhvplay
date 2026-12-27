@@ -12,6 +12,11 @@ import {
   Lock,
   LogOut,
   KeyRound,
+  X,
+  Music,
+  History,
+  ListMusic,
+  BarChart3,
 } from "lucide-react";
 
 interface AdminUser {
@@ -32,6 +37,32 @@ interface Summary {
   active: number;
   disabled: number;
   loggedIn: number;
+}
+
+interface SyncTrack {
+  id?: string;
+  title?: string;
+  artist?: string;
+  durationSec?: number;
+  count?: number;
+}
+
+interface SyncPlaylist {
+  id?: string;
+  name?: string;
+  tracks?: SyncTrack[];
+}
+
+interface UserSyncData {
+  searchHistory?: string[];
+  recentTracks?: SyncTrack[];
+  playlists?: SyncPlaylist[];
+  songsPlayedCount?: number;
+  listeningStats?: {
+    totalSeconds?: number;
+    artists?: Record<string, number>;
+    tracks?: SyncTrack[];
+  };
 }
 
 export default function AdminPage() {
@@ -67,6 +98,37 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  const [detailUser, setDetailUser] = useState<AdminUser | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailSync, setDetailSync] = useState<UserSyncData | null>(null);
+  const [detailUpdatedAt, setDetailUpdatedAt] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
+  const openUserDetail = async (u: AdminUser) => {
+    setDetailUser(u);
+    setDetailLoading(true);
+    setDetailError(null);
+    setDetailSync(null);
+    setDetailUpdatedAt(null);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(u.id)}`, {
+        cache: "no-store",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Gagal memuat detail penggunaan");
+      }
+      setDetailSync(data.syncData || null);
+      setDetailUpdatedAt(data.syncUpdatedAt || null);
+    } catch (err) {
+      setDetailError(
+        err instanceof Error ? err.message : "Gagal memuat detail penggunaan"
+      );
+    } finally {
+      setDetailLoading(false);
+    }
+  };
 
   useEffect(() => {
     fetch("/api/admin/auth", { cache: "no-store" })
@@ -588,7 +650,11 @@ export default function AdminPage() {
                 </tr>
               ) : (
                 users.map((u) => (
-                  <tr key={u.id} className="hover:bg-white/[0.02]">
+                  <tr
+                    key={u.id}
+                    onClick={() => openUserDetail(u)}
+                    className="cursor-pointer transition hover:bg-white/[0.04]"
+                  >
                     <td className="px-5 py-4">
                       <div className="font-medium text-white">
                         {u.name || "Tanpa Nama"}
@@ -625,7 +691,10 @@ export default function AdminPage() {
                         <span className="text-[#71717a]">Belum pernah</span>
                       )}
                     </td>
-                    <td className="px-5 py-4 text-right">
+                    <td
+                      className="px-5 py-4 text-right"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <button
                         type="button"
                         disabled={updatingId === u.id}
@@ -655,6 +724,207 @@ export default function AdminPage() {
             </tbody>
           </table>
         </div>
+
+        {/* User Usage Detail Modal */}
+        {detailUser && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+            onClick={() => setDetailUser(null)}
+          >
+            <div
+              className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/[0.1] bg-[#111113] p-6 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white">
+                    {detailUser.name || "Tanpa Nama"}
+                  </h2>
+                  <p className="font-mono text-xs text-[#a1a1aa]">
+                    {detailUser.email}
+                  </p>
+                  {detailUpdatedAt && (
+                    <p className="mt-1 font-mono text-[11px] text-[#71717a]">
+                      Terakhir sinkron: {fmtDate(detailUpdatedAt)}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailUser(null)}
+                  className="rounded-lg border border-white/[0.1] p-1.5 text-[#a1a1aa] hover:bg-white/[0.06] hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {detailLoading ? (
+                <div className="py-12 text-center text-sm text-[#71717a]">
+                  Memuat data penggunaan...
+                </div>
+              ) : detailError ? (
+                <div className="mt-4 rounded-lg border border-[#ef4444]/40 bg-[#ef4444]/10 p-4 text-sm text-[#fca5a5]">
+                  {detailError}
+                </div>
+              ) : !detailSync ? (
+                <div className="py-12 text-center text-sm text-[#71717a]">
+                  User ini belum memiliki data penggunaan yang tersinkronisasi dari aplikasi mobile.
+                </div>
+              ) : (
+                <div className="mt-5 space-y-6">
+                  {/* Statistik Mendengarkan */}
+                  <div>
+                    <div className="mb-2.5 flex items-center gap-2 font-mono text-xs text-[#a1a1aa]">
+                      <BarChart3 className="h-3.5 w-3.5 text-[#ff4e45]" />
+                      <span>STATISTIK MENDENGARKAN</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                      <div className="rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5">
+                        <div className="font-mono text-[11px] text-[#71717a]">
+                          Total Lagu Diputar
+                        </div>
+                        <div className="mt-1 font-display text-xl font-bold text-white">
+                          {detailSync.songsPlayedCount ?? 0}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5">
+                        <div className="font-mono text-[11px] text-[#71717a]">
+                          Estimasi Waktu
+                        </div>
+                        <div className="mt-1 font-display text-xl font-bold text-white">
+                          {Math.floor(
+                            (detailSync.listeningStats?.totalSeconds ?? 0) / 60
+                          )}{" "}
+                          menit
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5">
+                        <div className="font-mono text-[11px] text-[#71717a]">
+                          Playlist
+                        </div>
+                        <div className="mt-1 font-display text-xl font-bold text-white">
+                          {detailSync.playlists?.length ?? 0}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Riwayat Pencarian */}
+                  <div>
+                    <div className="mb-2 flex items-center gap-2 font-mono text-xs text-[#a1a1aa]">
+                      <Search className="h-3.5 w-3.5 text-[#ff4e45]" />
+                      <span>
+                        RIWAYAT PENCARIAN ({detailSync.searchHistory?.length ?? 0})
+                      </span>
+                    </div>
+                    {detailSync.searchHistory &&
+                    detailSync.searchHistory.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {detailSync.searchHistory.map((term, i) => (
+                          <span
+                            key={`${term}-${i}`}
+                            className="rounded-md border border-white/[0.08] bg-[#09090b] px-2.5 py-1 text-xs text-[#ededed]"
+                          >
+                            {term}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#71717a]">
+                        Belum ada riwayat pencarian.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Baru Diputar */}
+                  <div>
+                    <div className="mb-2 flex items-center gap-2 font-mono text-xs text-[#a1a1aa]">
+                      <History className="h-3.5 w-3.5 text-[#ff4e45]" />
+                      <span>
+                        BARU DIPUTAR ({detailSync.recentTracks?.length ?? 0})
+                      </span>
+                    </div>
+                    {detailSync.recentTracks &&
+                    detailSync.recentTracks.length > 0 ? (
+                      <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                        {detailSync.recentTracks.map((t, i) => (
+                          <div
+                            key={`${t.id}-${i}`}
+                            className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-[#09090b] px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-white">
+                                {t.title || t.id}
+                              </div>
+                              {t.artist && (
+                                <div className="truncate text-[#71717a]">
+                                  {t.artist}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#71717a]">
+                        Belum ada lagu yang baru diputar.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Playlist */}
+                  <div>
+                    <div className="mb-2 flex items-center gap-2 font-mono text-xs text-[#a1a1aa]">
+                      <ListMusic className="h-3.5 w-3.5 text-[#ff4e45]" />
+                      <span>
+                        PLAYLIST ({detailSync.playlists?.length ?? 0})
+                      </span>
+                    </div>
+                    {detailSync.playlists && detailSync.playlists.length > 0 ? (
+                      <div className="space-y-2">
+                        {detailSync.playlists.map((pl, i) => (
+                          <div
+                            key={`${pl.id}-${i}`}
+                            className="rounded-lg border border-white/[0.08] bg-[#09090b] p-3"
+                          >
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-medium text-white">
+                                {pl.name || "Playlist"}
+                              </span>
+                              <span className="font-mono text-[#71717a]">
+                                {pl.tracks?.length ?? 0} lagu
+                              </span>
+                            </div>
+                            {pl.tracks && pl.tracks.length > 0 && (
+                              <div className="mt-2 space-y-1 border-t border-white/[0.06] pt-2">
+                                {pl.tracks.slice(0, 5).map((tr, j) => (
+                                  <div
+                                    key={`${tr.id}-${j}`}
+                                    className="flex items-center gap-1.5 truncate text-[11px] text-[#a1a1aa]"
+                                  >
+                                    <Music className="h-3 w-3 shrink-0 text-[#71717a]" />
+                                    <span className="truncate">
+                                      {tr.title}
+                                      {tr.artist ? ` — ${tr.artist}` : ""}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#71717a]">
+                        Belum ada playlist yang dibuat.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

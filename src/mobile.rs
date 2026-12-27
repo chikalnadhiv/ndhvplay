@@ -396,6 +396,79 @@ impl CoreSession {
         crate::auth::clear_session(&self.data_dir);
     }
 
+    fn sync_endpoint(&self) -> Option<String> {
+        let raw = std::env::var("NDHVPLAY_AUTH_API_URL")
+            .ok()
+            .or_else(|| option_env!("NDHVPLAY_AUTH_API_URL").map(str::to_owned))?;
+        let trimmed = raw.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return None;
+        }
+        let base = trimmed.strip_suffix("/api/auth").unwrap_or(trimmed);
+        Some(format!("{base}/api/user/sync"))
+    }
+
+    pub fn user_sync_pull_json(&self) -> String {
+        let Some(url) = self.sync_endpoint() else {
+            return serde_json::json!({ "ok": false, "unconfigured": true }).to_string();
+        };
+        let Some(session) = crate::auth::load_session(&self.data_dir) else {
+            return serde_json::json!({ "ok": false, "error": "Not signed in" }).to_string();
+        };
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+            return serde_json::json!({ "ok": false, "error": "Runtime error" }).to_string();
+        };
+        rt.block_on(async move {
+            let client = crate::proxy::http();
+            let mut req = client.get(&url);
+            if let Some(tok) = session.token.as_deref().filter(|t| !t.is_empty()) {
+                req = req.bearer_auth(tok);
+            }
+            if let Some(cookie) = session.cookie.as_deref().filter(|c| !c.is_empty()) {
+                req = req.header(reqwest::header::COOKIE, cookie);
+            }
+            match req.send().await {
+                Ok(resp) if resp.status().is_success() => resp
+                    .text()
+                    .await
+                    .unwrap_or_else(|_| serde_json::json!({ "ok": false }).to_string()),
+                Ok(resp) => serde_json::json!({ "ok": false, "status": resp.status().as_u16() }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+            }
+        })
+    }
+
+    pub fn user_sync_push_json(&self, payload_json: &str) -> String {
+        let Some(url) = self.sync_endpoint() else {
+            return serde_json::json!({ "ok": false, "unconfigured": true }).to_string();
+        };
+        let Some(session) = crate::auth::load_session(&self.data_dir) else {
+            return serde_json::json!({ "ok": false, "error": "Not signed in" }).to_string();
+        };
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+            return serde_json::json!({ "ok": false, "error": "Runtime error" }).to_string();
+        };
+        let body_str = payload_json.to_owned();
+        rt.block_on(async move {
+            let client = crate::proxy::http();
+            let mut req = client
+                .post(&url)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body_str);
+            if let Some(tok) = session.token.as_deref().filter(|t| !t.is_empty()) {
+                req = req.bearer_auth(tok);
+            }
+            if let Some(cookie) = session.cookie.as_deref().filter(|c| !c.is_empty()) {
+                req = req.header(reqwest::header::COOKIE, cookie);
+            }
+            match req.send().await {
+                Ok(resp) if resp.status().is_success() => serde_json::json!({ "ok": true }).to_string(),
+                Ok(resp) => serde_json::json!({ "ok": false, "status": resp.status().as_u16() }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+            }
+        })
+    }
+
     pub fn jam_start_json(&self, name: &str) -> String {
         let code = crate::jam::new_code();
         let display = if name.trim().is_empty() { "Guest" } else { name.trim() };
@@ -934,6 +1007,24 @@ pub mod ffi {
         if let Some(s) = unsafe { session.as_ref() } {
             s.auth_sign_out();
         }
+    }
+
+    /// Pulls synced user data JSON from the backend. Caller must free with [`ndhvplay_free_string`].
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ndhvplay_user_sync_pull_json(session: *mut CoreSession) -> *mut c_char {
+        let Some(s) = (unsafe { session.as_ref() }) else { return std::ptr::null_mut() };
+        to_c_string(s.user_sync_pull_json())
+    }
+
+    /// Pushes user data JSON to the backend. Caller must free with [`ndhvplay_free_string`].
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ndhvplay_user_sync_push_json(
+        session: *mut CoreSession,
+        payload_json: *const c_char,
+    ) -> *mut c_char {
+        let Some(s) = (unsafe { session.as_ref() }) else { return std::ptr::null_mut() };
+        let body = unsafe { cstr_to_str(payload_json) }.unwrap_or("{}");
+        to_c_string(s.user_sync_push_json(body))
     }
 
     /// Starts a Listen Together room as host. Caller must free with [`ndhvplay_free_string`].

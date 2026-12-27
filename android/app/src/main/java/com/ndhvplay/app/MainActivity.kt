@@ -528,6 +528,150 @@ private fun savePlaylists(context: Context, playlists: List<UserPlaylist>) {
     prefs.edit().putString("user_playlists", arr.toString()).apply()
 }
 
+private fun loadRecentTracks(context: Context): List<TrackItem> {
+    val prefs = context.getSharedPreferences("ndhvplay_prefs", Context.MODE_PRIVATE)
+    val raw = prefs.getString("recent_tracks", "[]") ?: "[]"
+    return runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                if (id.isEmpty()) continue
+                add(
+                    TrackItem(
+                        id = id,
+                        title = obj.optString("title"),
+                        artist = obj.optString("artist"),
+                        durationSec = obj.optInt("durationSec", -1).takeIf { it >= 0 },
+                        thumbUrl = obj.optString("thumbUrl").takeIf { it.isNotEmpty() },
+                        playable = obj.optBoolean("playable", true),
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun saveRecentTracks(context: Context, tracks: List<TrackItem>) {
+    val prefs = context.getSharedPreferences("ndhvplay_prefs", Context.MODE_PRIVATE)
+    val arr = JSONArray()
+    tracks.take(25).forEach { t ->
+        arr.put(
+            JSONObject().apply {
+                put("id", t.id)
+                put("title", t.title)
+                put("artist", t.artist)
+                put("durationSec", t.durationSec ?: -1)
+                put("thumbUrl", t.thumbUrl ?: "")
+                put("playable", t.playable)
+            },
+        )
+    }
+    prefs.edit().putString("recent_tracks", arr.toString()).apply()
+}
+
+private fun buildUserSyncPayloadJson(context: Context): String {
+    val prefs = context.getSharedPreferences("ndhvplay_prefs", Context.MODE_PRIVATE)
+    val historyArr = runCatching { JSONArray(prefs.getString("search_history", "[]") ?: "[]") }.getOrDefault(JSONArray())
+    val recentArr = runCatching { JSONArray(prefs.getString("recent_tracks", "[]") ?: "[]") }.getOrDefault(JSONArray())
+    val playlistsArr = runCatching { JSONArray(prefs.getString("user_playlists", "[]") ?: "[]") }.getOrDefault(JSONArray())
+    val statsObj = runCatching {
+        JSONObject(prefs.getString("listening_stats_json", "{}") ?: "{}")
+    }.getOrDefault(JSONObject())
+    val playedCount = prefs.getInt("songs_played_count", 0)
+    return JSONObject().apply {
+        put("searchHistory", historyArr)
+        put("recentTracks", recentArr)
+        put("playlists", playlistsArr)
+        put("listeningStats", statsObj)
+        put("songsPlayedCount", playedCount)
+    }.toString()
+}
+
+private fun applyUserSyncData(context: Context, data: JSONObject) {
+    val prefs = context.getSharedPreferences("ndhvplay_prefs", Context.MODE_PRIVATE)
+
+    // Merge searchHistory
+    val remoteHist = data.optJSONArray("searchHistory") ?: JSONArray()
+    val localHist = loadSearchHistory(context)
+    val mergedHist = buildList {
+        addAll(localHist)
+        for (i in 0 until remoteHist.length()) {
+            val term = remoteHist.optString(i).trim()
+            if (term.isNotEmpty() && none { it.equals(term, ignoreCase = true) }) {
+                add(term)
+            }
+        }
+    }.take(15)
+    saveSearchHistory(context, mergedHist)
+
+    // Merge recentTracks
+    val remoteRecent = data.optJSONArray("recentTracks") ?: JSONArray()
+    val localRecent = loadRecentTracks(context)
+    val mergedRecent = buildList {
+        addAll(localRecent)
+        for (i in 0 until remoteRecent.length()) {
+            val obj = remoteRecent.optJSONObject(i) ?: continue
+            val id = obj.optString("id")
+            if (id.isEmpty() || any { it.id == id }) continue
+            add(
+                TrackItem(
+                    id = id,
+                    title = obj.optString("title"),
+                    artist = obj.optString("artist"),
+                    durationSec = obj.optInt("durationSec", -1).takeIf { it >= 0 },
+                    thumbUrl = obj.optString("thumbUrl").takeIf { it.isNotEmpty() },
+                    playable = obj.optBoolean("playable", true),
+                ),
+            )
+        }
+    }.take(25)
+    saveRecentTracks(context, mergedRecent)
+
+    // Merge playlists by id
+    val remotePls = data.optJSONArray("playlists") ?: JSONArray()
+    val localPls = loadPlaylists(context)
+    val mergedPls = localPls.toMutableList()
+    for (i in 0 until remotePls.length()) {
+        val obj = remotePls.optJSONObject(i) ?: continue
+        val id = obj.optString("id")
+        val name = obj.optString("name")
+        if (id.isEmpty() || name.isEmpty() || mergedPls.any { it.id == id }) continue
+        val tArr = obj.optJSONArray("tracks") ?: JSONArray()
+        val tracks = (0 until tArr.length()).mapNotNull { j ->
+            val t = tArr.optJSONObject(j) ?: return@mapNotNull null
+            val tid = t.optString("id")
+            if (tid.isEmpty()) return@mapNotNull null
+            TrackItem(
+                id = tid,
+                title = t.optString("title"),
+                artist = t.optString("artist"),
+                durationSec = t.optInt("durationSec", -1).takeIf { it >= 0 },
+                thumbUrl = t.optString("thumbUrl").takeIf { it.isNotEmpty() },
+                playable = true,
+            )
+        }
+        mergedPls.add(UserPlaylist(id = id, name = name, tracks = tracks))
+    }
+    savePlaylists(context, mergedPls)
+
+    // Merge songsPlayedCount & listeningStats
+    val localCount = prefs.getInt("songs_played_count", 0)
+    val remoteCount = data.optInt("songsPlayedCount", 0)
+    if (remoteCount > localCount) {
+        prefs.edit().putInt("songs_played_count", remoteCount).apply()
+    }
+    val remoteStats = data.optJSONObject("listeningStats")
+    if (remoteStats != null && remoteStats.length() > 0) {
+        val localRaw = prefs.getString("listening_stats_json", null)
+        val localStats = runCatching { if (localRaw != null) JSONObject(localRaw) else JSONObject() }.getOrDefault(JSONObject())
+        if (remoteStats.optLong("totalSeconds", 0L) > localStats.optLong("totalSeconds", 0L)) {
+            prefs.edit().putString("listening_stats_json", remoteStats.toString()).apply()
+        }
+    }
+}
+
 private fun saveLastTrack(context: Context, track: TrackItem) {
     val prefs = context.getSharedPreferences("ndhvplay_prefs", Context.MODE_PRIVATE)
     val obj = JSONObject().apply {
@@ -653,7 +797,7 @@ private fun compareVersions(remote: String, current: String): Int {
 
 private fun checkAppUpdate(currentVersion: String): AppUpdateInfo? {
     return runCatching {
-        val conn = (URL("https://api.github.com/repos/chikalnadhiv/ndhvplay/releases/latest").openConnection() as HttpURLConnection).apply {
+        val conn = (URL("https://api.github.com/repos/chikalnadhiv/ndhvplay/releases?per_page=10").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8000
             readTimeout = 8000
@@ -662,29 +806,35 @@ private fun checkAppUpdate(currentVersion: String): AppUpdateInfo? {
         }
         if (conn.responseCode != 200) return null
         val body = conn.inputStream.bufferedReader().use { it.readText() }
-        val json = JSONObject(body)
-        val tag = json.optString("tag_name").removePrefix("v")
-        if (tag.isEmpty() || compareVersions(tag, currentVersion) <= 0) return null
-        val notes = json.optString("body", "")
-        val htmlUrl = json.optString("html_url", "https://github.com/chikalnadhiv/ndhvplay/releases/latest")
-        val published = json.optString("published_at", "").take(10)
-        val assets = json.optJSONArray("assets") ?: JSONArray()
-        var apkUrl: String? = null
-        for (i in 0 until assets.length()) {
-            val a = assets.optJSONObject(i) ?: continue
-            val name = a.optString("name")
-            if (name.endsWith(".apk", ignoreCase = true)) {
-                apkUrl = a.optString("browser_download_url").takeIf { it.isNotEmpty() }
-                break
+        val releases = JSONArray(body)
+        for (rIdx in 0 until releases.length()) {
+            val json = releases.optJSONObject(rIdx) ?: continue
+            if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) continue
+            val tag = json.optString("tag_name").removePrefix("v")
+            if (tag.isEmpty() || compareVersions(tag, currentVersion) <= 0) continue
+            val assets = json.optJSONArray("assets") ?: JSONArray()
+            var apkUrl: String? = null
+            for (i in 0 until assets.length()) {
+                val a = assets.optJSONObject(i) ?: continue
+                val name = a.optString("name")
+                if (name.endsWith(".apk", ignoreCase = true)) {
+                    apkUrl = a.optString("browser_download_url").takeIf { it.isNotEmpty() }
+                    break
+                }
             }
+            if (apkUrl == null) continue
+            val notes = json.optString("body", "")
+            val htmlUrl = json.optString("html_url", "https://github.com/chikalnadhiv/ndhvplay/releases/latest")
+            val published = json.optString("published_at", "").take(10)
+            return@runCatching AppUpdateInfo(
+                version = tag,
+                notes = notes,
+                apkUrl = apkUrl,
+                releaseUrl = htmlUrl,
+                publishedAt = published,
+            )
         }
-        AppUpdateInfo(
-            version = tag,
-            notes = notes,
-            apkUrl = apkUrl,
-            releaseUrl = htmlUrl,
-            publishedAt = published,
-        )
+        null
     }.getOrNull()
 }
 
@@ -781,7 +931,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
     var authGateMandatory by remember { mutableStateOf(false) }
 
     var pendingUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
-    var latestCheckText by remember { mutableStateOf("Anda menggunakan versi terbaru (0.5.0).") }
+    var latestCheckText by remember { mutableStateOf("Anda menggunakan versi terbaru (1.2.2).") }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateDownloadProgress by remember { mutableStateOf<Float?>(null) }
     var updateErrorMsg by remember { mutableStateOf<String?>(null) }
@@ -791,14 +941,14 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             isCheckingUpdate = true
             updateErrorMsg = null
             kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
-                val found = withContext(Dispatchers.IO) { checkAppUpdate("0.5.0") }
+                val found = withContext(Dispatchers.IO) { checkAppUpdate("1.2.2") }
                 isCheckingUpdate = false
                 if (found != null) {
                     pendingUpdate = found
                     latestCheckText = "Pembaruan v${found.version} tersedia!"
                     postUpdateNotification(appContext, found)
                 } else {
-                    latestCheckText = "Anda menggunakan versi terbaru (0.5.0)."
+                    latestCheckText = "Anda menggunakan versi terbaru (1.2.2)."
                 }
             }
         }
@@ -842,7 +992,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             put("eq_preset", prefs.getString("set_eq_preset", "Flat") ?: "Flat")
         }.toString()
         core.applySettings(initialSettings)
-        val foundUpdate = withContext(Dispatchers.IO) { checkAppUpdate("0.5.0") }
+        val foundUpdate = withContext(Dispatchers.IO) { checkAppUpdate("1.2.2") }
         if (foundUpdate != null) {
             pendingUpdate = foundUpdate
             latestCheckText = "Pembaruan v${foundUpdate.version} tersedia!"
@@ -892,8 +1042,36 @@ private fun NdhvplayApp(dataDir: String, language: String) {
     var searchAlbums by remember { mutableStateOf<List<TrackItem>>(emptyList()) }
     var searchArtists by remember { mutableStateOf<List<TrackItem>>(emptyList()) }
     var searchPlaylists by remember { mutableStateOf<List<TrackItem>>(emptyList()) }
-    var recentTracks by remember { mutableStateOf<List<TrackItem>>(emptyList()) }
+    var recentTracks by remember { mutableStateOf(loadRecentTracks(appContext)) }
     var playlists by remember { mutableStateOf(loadPlaylists(appContext)) }
+
+    LaunchedEffect(authUser?.id) {
+        if (authUser != null) {
+            val pullRaw = withContext(Dispatchers.IO) { core.userSyncPullJson() }
+            if (!pullRaw.isNullOrEmpty()) {
+                runCatching {
+                    val obj = JSONObject(pullRaw)
+                    val data = obj.optJSONObject("data")
+                    if (obj.optBoolean("ok", false) && data != null) {
+                        applyUserSyncData(appContext, data)
+                        searchHistory = loadSearchHistory(appContext)
+                        recentTracks = loadRecentTracks(appContext)
+                        playlists = loadPlaylists(appContext)
+                        listeningStats = loadListeningStats(appContext)
+                        songsPlayedCount = prefs.getInt("songs_played_count", songsPlayedCount)
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(authUser?.id, songsPlayedCount, playlists, searchHistory, recentTracks) {
+        if (authUser != null) {
+            delay(1500)
+            val payload = buildUserSyncPayloadJson(appContext)
+            withContext(Dispatchers.IO) { core.userSyncPushJson(payload) }
+        }
+    }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var trackToAdd by remember { mutableStateOf<TrackItem?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
@@ -950,7 +1128,9 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                 videoStream = null
                 isVideoLoading = false
                 lastError = null
-                recentTracks = listOf(item) + recentTracks.filterNot { it.id == item.id }.take(24)
+                val updatedRecent = listOf(item) + recentTracks.filterNot { it.id == item.id }.take(24)
+                recentTracks = updatedRecent
+                saveRecentTracks(appContext, updatedRecent)
                 core.play(item.id, generation)
                 core.loadLyrics(item.id, item.title, item.artist, item.durationSec)
                 statusText = "Loading ${item.title}..."
@@ -1622,7 +1802,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             exit = slideOutVertically(targetOffsetY = { it }),
         ) {
             WhatsNewScreen(
-                currentVersion = "0.5.0",
+                currentVersion = "1.2.2",
                 statusText = latestCheckText,
                 isChecking = isCheckingUpdate,
                 updateInfo = pendingUpdate,
@@ -2467,6 +2647,19 @@ private fun SearchSpotifyView(
                         )
                     }
                 }
+                if ((filter == SearchFilter.All || filter == SearchFilter.Videos) && videos.isNotEmpty()) {
+                    item { SectionHeader("Videos") }
+                    items(videos, key = { "vid_${it.id}" }) { track ->
+                        TrackRow(
+                            track = track,
+                            onClick = {
+                                dismissKeyboard()
+                                onPlay(track)
+                            },
+                            onAddToPlaylist = { onAddToPlaylist(track) },
+                        )
+                    }
+                }
                 if ((filter == SearchFilter.All || filter == SearchFilter.Albums) && albums.isNotEmpty()) {
                     item { SectionHeader("Albums") }
                     items(albums, key = { "alb_${it.id}_${it.title}" }) { alb ->
@@ -2500,19 +2693,6 @@ private fun SearchSpotifyView(
                                 dismissKeyboard()
                                 onPlay(pl)
                             },
-                        )
-                    }
-                }
-                if ((filter == SearchFilter.All || filter == SearchFilter.Videos) && videos.isNotEmpty()) {
-                    item { SectionHeader("Videos") }
-                    items(videos, key = { "vid_${it.id}" }) { track ->
-                        TrackRow(
-                            track = track,
-                            onClick = {
-                                dismissKeyboard()
-                                onPlay(track)
-                            },
-                            onAddToPlaylist = { onAddToPlaylist(track) },
                         )
                     }
                 }
@@ -3036,7 +3216,7 @@ private fun ProfileDrawerOverlay(
             ProfileDrawerMenuRow(
                 icon = Icons.Rounded.Campaign,
                 title = "Info Terkini",
-                subtitle = "ndhvplay 0.5.0 • Cek pembaruan",
+                subtitle = "ndhvplay 1.2.2 • Cek pembaruan",
                 onClick = onOpenWhatsNew,
             )
             ProfileDrawerMenuRow(
@@ -3722,7 +3902,7 @@ private fun SettingsScreen(
 
     var autoUpdates by remember { mutableStateOf(prefs.getBoolean("set_auto_updates", true)) }
     var updateChannel by remember { mutableStateOf(prefs.getString("set_update_channel", "Stable") ?: "Stable") }
-    var updateStatusMsg by remember { mutableStateOf("You're on the latest version (0.5.0).") }
+    var updateStatusMsg by remember { mutableStateOf("You're on the latest version (1.2.2).") }
     var whatsNewExpanded by remember { mutableStateOf(false) }
     var copiedNotice by remember { mutableStateOf(false) }
 
@@ -4334,7 +4514,7 @@ private fun SettingsScreen(
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 OutlinedButton(
-                                    onClick = { updateStatusMsg = "You're on the latest version (0.5.0)." },
+                                    onClick = { updateStatusMsg = "You're on the latest version (1.2.2)." },
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
                                     Text("Check now", color = TextPrimary)
@@ -4356,7 +4536,7 @@ private fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "What's new in 0.5.0",
+                                    text = "What's new in 1.2.2",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = TextPrimary,
                                 )
@@ -4380,13 +4560,13 @@ private fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("ndhvplay 0.5.0", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = TextPrimary)
+                                    Text("ndhvplay 1.2.2", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = TextPrimary)
                                     Text("A fast, native YouTube Music client.", style = MaterialTheme.typography.bodySmall, color = TextDim)
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 OutlinedButton(
                                     onClick = {
-                                        clipboard.setText(AnnotatedString("ndhvplay 0.5.0 (Android arm64-v8a)"))
+                                        clipboard.setText(AnnotatedString("ndhvplay 1.2.2 (Android arm64-v8a)"))
                                         copiedNotice = true
                                     },
                                     shape = RoundedCornerShape(8.dp),
