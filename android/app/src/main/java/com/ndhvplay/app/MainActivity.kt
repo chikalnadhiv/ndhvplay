@@ -808,7 +808,7 @@ internal fun checkAppUpdate(currentVersion: String): AppUpdateInfo? {
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "ndhvplay-android/$currentVersion")
         }
-        if (conn.responseCode != 200) return null
+        if (conn.responseCode != 200) return@runCatching checkAppUpdateWebFallback(currentVersion)
         val body = conn.inputStream.bufferedReader().use { it.readText() }
         val releases = JSONArray(body)
         for (rIdx in 0 until releases.length()) {
@@ -839,6 +839,42 @@ internal fun checkAppUpdate(currentVersion: String): AppUpdateInfo? {
             )
         }
         null
+    }.getOrNull() ?: checkAppUpdateWebFallback(currentVersion)
+}
+
+private fun checkAppUpdateWebFallback(currentVersion: String): AppUpdateInfo? {
+    return runCatching {
+        val latestConn = (URL("https://github.com/chikalnadhiv/ndhvplay/releases/latest").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = false
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("User-Agent", "ndhvplay-android/$currentVersion")
+        }
+        val location = latestConn.getHeaderField("Location").orEmpty()
+        val tagMatch = Regex("""/releases/tag/v?([^/?#]+)""").find(location) ?: return null
+        val tag = tagMatch.groupValues[1].trim()
+        if (tag.isEmpty() || compareVersions(tag, currentVersion) <= 0) return null
+
+        val assetsUrl = "https://github.com/chikalnadhiv/ndhvplay/releases/expanded_assets/v$tag"
+        val assetsConn = (URL(assetsUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("User-Agent", "ndhvplay-android/$currentVersion")
+        }
+        if (assetsConn.responseCode != 200) return null
+        val html = assetsConn.inputStream.bufferedReader().use { it.readText() }
+        val apkMatch = Regex("""(/chikalnadhiv/ndhvplay/releases/download/[^"'\s<>]+\.apk)""", RegexOption.IGNORE_CASE).find(html)
+            ?: return null
+        val apkUrl = "https://github.com${apkMatch.groupValues[1]}"
+        AppUpdateInfo(
+            version = tag,
+            notes = "Pembaruan ndhvplay v$tag tersedia.",
+            apkUrl = apkUrl,
+            releaseUrl = "https://github.com/chikalnadhiv/ndhvplay/releases/tag/v$tag",
+            publishedAt = "",
+        )
     }.getOrNull()
 }
 
