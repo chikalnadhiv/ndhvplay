@@ -61,6 +61,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1641,44 +1642,76 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                             onNext = { skipNext(false) },
                         )
                     }
-                    NavigationBar(
-                        containerColor = SurfaceGlass.copy(alpha = 0.96f),
-                        contentColor = TextPrimary,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(BgObsidian.copy(alpha = 0.96f)),
                     ) {
-                        NavigationBarItem(
-                            selected = activeTab == MobileTab.Home && !showSearch,
-                            onClick = {
-                                showSearch = false
-                                activeTab = MobileTab.Home
-                            },
-                            icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
-                            label = { Text("Home") },
-                            colors = navColors(),
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == MobileTab.Explore && !showSearch,
-                            onClick = {
-                                showSearch = false
-                                activeTab = MobileTab.Explore
-                                if (exploreNewAlbums.isEmpty() && exploreCharts.isEmpty() && exploreTop.isEmpty()) {
-                                    isExploreLoading = true
-                                    core.loadExplore()
+                        HorizontalDivider(color = Hairline, thickness = 1.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(60.dp)
+                                .padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val navItems = listOf(
+                                Triple(MobileTab.Home, "Home", Icons.Rounded.Home),
+                                Triple(MobileTab.Explore, "Explore", Icons.Rounded.Explore),
+                                Triple(MobileTab.Library, "Library", Icons.Rounded.LibraryMusic),
+                            )
+                            navItems.forEach { (tab, label, icon) ->
+                                val selected = activeTab == tab && !showSearch
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(60.dp)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            showSearch = false
+                                            activeTab = tab
+                                            if (tab == MobileTab.Explore &&
+                                                exploreNewAlbums.isEmpty() &&
+                                                exploreCharts.isEmpty() &&
+                                                exploreTop.isEmpty()
+                                            ) {
+                                                isExploreLoading = true
+                                                core.loadExplore()
+                                            }
+                                        },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(18.dp)
+                                            .height(2.dp)
+                                            .clip(RoundedCornerShape(1.dp))
+                                            .background(if (selected) AccentColor else Color.Transparent),
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = if (selected) TextPrimary else TextDim.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            fontSize = 11.sp,
+                                        ),
+                                        color = if (selected) TextPrimary else TextDim.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                    )
                                 }
-                            },
-                            icon = { Icon(Icons.Rounded.Explore, contentDescription = "Explore") },
-                            label = { Text("Explore") },
-                            colors = navColors(),
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == MobileTab.Library && !showSearch,
-                            onClick = {
-                                showSearch = false
-                                activeTab = MobileTab.Library
-                            },
-                            icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = "Library") },
-                            label = { Text("Your Library") },
-                            colors = navColors(),
-                        )
+                            }
+                        }
                     }
                 }
             },
@@ -1733,8 +1766,10 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                     )
                 } else {
                     when (activeTab) {
-                        MobileTab.Home -> HomeSpotifyView(
+                        MobileTab.Home -> HomeNdhvplayView(
                             shelves = shelves,
+                            currentTrack = currentTrack,
+                            recentTracks = recentTracks,
                             isLoading = isHomeLoading,
                             isLoadingMore = isHomeLoadingMore,
                             hasMore = homeContinuation != null,
@@ -2415,8 +2450,10 @@ private fun navColors() = NavigationBarItemDefaults.colors(
 )
 
 @Composable
-private fun HomeSpotifyView(
+private fun HomeNdhvplayView(
     shelves: List<ShelfUi>,
+    currentTrack: TrackItem?,
+    recentTracks: List<TrackItem>,
     isLoading: Boolean,
     isLoadingMore: Boolean,
     hasMore: Boolean,
@@ -2441,12 +2478,33 @@ private fun HomeSpotifyView(
         }
     }
 
+    val heroEntry: Pair<String, TrackItem>? = remember(currentTrack, recentTracks, shelves) {
+        when {
+            currentTrack?.playable == true -> "SEDANG DIPUTAR" to currentTrack
+            recentTracks.any { it.playable } -> "TERAKHIR DIPUTAR" to recentTracks.first { it.playable }
+            else -> shelves.flatMap { it.items }.firstOrNull { it.playable }?.let { "PILIHAN UTAMA" to it }
+        }
+    }
+
+    val quickStripItems: List<TrackItem> = remember(recentTracks, shelves, heroEntry) {
+        val heroId = heroEntry?.second?.id
+        val fromRecent = recentTracks.filter { it.playable && it.id != heroId }
+        val pool = if (fromRecent.size >= 3) {
+            fromRecent
+        } else {
+            (fromRecent + shelves.flatMap { it.items }.filter { it.playable && it.id != heroId })
+                .distinctBy { it.id }
+        }
+        pool.take(8)
+    }
+
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
+        // Editorial ndhvplay header
         item {
             Row(
                 modifier = Modifier
@@ -2455,19 +2513,78 @@ private fun HomeSpotifyView(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = greeting(),
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = TextPrimary,
-                )
-                Row {
-                    IconButton(onClick = onOpenSearch) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = TextPrimary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Image(
+                        painter = painterResource(id = R.mipmap.ic_launcher),
+                        contentDescription = "ndhvplay logo",
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp)),
+                    )
+                    Column {
+                        Text(
+                            text = "ndhvplay",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.5).sp,
+                            ),
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = greeting(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextDim,
+                        )
                     }
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = TextDim)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(SurfaceGlass)
+                            .border(1.dp, Hairline, CircleShape)
+                            .clickable(onClick = onOpenSearch),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = "Search",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
-                    IconButton(onClick = onOpenSettings) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(SurfaceGlass)
+                            .border(1.dp, Hairline, CircleShape)
+                            .clickable(onClick = onRefresh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = "Refresh",
+                            tint = TextDim,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(SurfaceGlass)
+                            .border(1.dp, Hairline, CircleShape)
+                            .clickable(onClick = onOpenSettings),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         ProfileOrSettingsIcon(authUser = authUser)
                     }
                 }
@@ -2483,114 +2600,319 @@ private fun HomeSpotifyView(
                     CircularProgressIndicator(color = AccentColor)
                 }
             }
-        } else if (shelves.isEmpty()) {
+        } else if (shelves.isEmpty() && heroEntry == null) {
             item {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("No home feed yet.", color = TextDim)
+                    Text("Belum ada feed beranda.", color = TextDim)
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(onClick = onRefresh) {
-                        Text("Retry")
+                        Text("Coba Lagi")
                     }
                 }
             }
         }
 
-        val quickItems = shelves.flatMap { it.items }.filter { it.playable }.take(6)
-        if (quickItems.isNotEmpty()) {
+        // Large Hero / Featured Card
+        if (heroEntry != null) {
+            val (badgeLabel, heroItem) = heroEntry
             item {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(224.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .border(1.dp, AccentColor.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
+                        .clickable { onPlay(heroItem) },
                 ) {
-                    quickItems.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    TrackThumbnail(
+                        url = heroItem.thumbUrl,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.18f),
+                                        Color.Black.copy(alpha = 0.52f),
+                                        BgObsidian.copy(alpha = 0.96f),
+                                    ),
+                                ),
+                            ),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(14.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(BgObsidian.copy(alpha = 0.72f))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(AccentColor),
+                        )
+                        Text(
+                            text = badgeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp,
+                            ),
+                            color = TextPrimary,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
                         ) {
-                            pair.forEach { item ->
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(56.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(SurfaceCard.copy(alpha = 0.85f))
-                                        .clickable { onPlay(item) },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    TrackThumbnail(
-                                        url = item.thumbUrl,
-                                        modifier = Modifier.size(56.dp),
-                                    )
-                                    Text(
-                                        text = item.title,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = TextPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 8.dp),
-                                    )
-                                }
+                            Text(
+                                text = heroItem.title,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                ),
+                                color = TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (heroItem.artist.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = heroItem.artist,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextDim,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(AccentColor)
+                                .clickable { onPlay(heroItem) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = "Putar",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp),
+                            )
                         }
                     }
                 }
             }
         }
 
-        items(shelves) { shelf ->
+        // Compact horizontal strip (replaces Spotify 2x3 grid)
+        if (quickStripItems.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(AccentColor),
+                        )
+                        Text(
+                            text = if (recentTracks.size >= 3) "Lanjutkan Cepat" else "Pilihan Cepat",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary,
+                        )
+                    }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(quickStripItems, key = { "quick_${it.id}_${it.title}" }) { item ->
+                            Row(
+                                modifier = Modifier
+                                    .width(216.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(SurfaceGlass)
+                                    .border(1.dp, Hairline, RoundedCornerShape(14.dp))
+                                    .clickable { onPlay(item) }
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TrackThumbnail(
+                                    url = item.thumbUrl,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (item.artist.isNotEmpty()) {
+                                        Text(
+                                            text = item.artist,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextDim,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Editorial shelves with alternating showcase & framed glass cards
+        itemsIndexed(shelves) { shelfIdx, shelf ->
             Column {
                 shelf.strapline?.let { strap ->
                     Text(
                         text = strap.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextDim,
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                        color = AccentColor.copy(alpha = 0.9f),
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
-                Text(
-                    text = shelf.title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = TextPrimary,
+                Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(AccentColor),
+                    )
+                    Text(
+                        text = shelf.title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(shelf.items, key = { "${shelf.title}_${it.id}_${it.title}" }) { item ->
-                        Column(
-                            modifier = Modifier
-                                .width(148.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onPlay(item) },
-                        ) {
-                            TrackThumbnail(
-                                url = item.thumbUrl,
+                        if (shelfIdx % 2 == 0) {
+                            // Editorial overlay card
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(8.dp)),
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (item.artist.isNotEmpty()) {
+                                    .width(176.dp)
+                                    .height(184.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .border(1.dp, Hairline, RoundedCornerShape(16.dp))
+                                    .clickable { onPlay(item) },
+                            ) {
+                                TrackThumbnail(
+                                    url = item.thumbUrl,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    Color.Black.copy(alpha = 0.35f),
+                                                    BgObsidian.copy(alpha = 0.94f),
+                                                ),
+                                            ),
+                                        ),
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (item.artist.isNotEmpty()) {
+                                        Text(
+                                            text = item.artist,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextDim,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // Framed glass card
+                            Column(
+                                modifier = Modifier
+                                    .width(152.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(SurfaceGlass)
+                                    .border(1.dp, Hairline, RoundedCornerShape(16.dp))
+                                    .clickable { onPlay(item) }
+                                    .padding(8.dp),
+                            ) {
+                                TrackThumbnail(
+                                    url = item.thumbUrl,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(11.dp)),
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = item.artist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextDim,
+                                    text = item.title,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (item.artist.isNotEmpty()) {
+                                    Text(
+                                        text = item.artist,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextDim,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -5243,27 +5565,27 @@ private fun FloatingPlayerBar(
     onNext: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = SurfaceCard.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(14.dp),
+        color = SurfaceGlass.copy(alpha = 0.97f),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
-            .border(1.dp, Hairline, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
+            .border(1.dp, Hairline, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick),
     ) {
         Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TrackThumbnail(
                     url = track.thumbUrl,
-                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)),
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(11.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
@@ -5274,33 +5596,46 @@ private fun FloatingPlayerBar(
                     )
                     Text(
                         text = statusText.ifEmpty { track.artist.ifEmpty { "ndhvplay" } },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = TextDim,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onTogglePlay) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(AccentColor)
+                        .clickable(onClick = onTogglePlay),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = TextPrimary,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
-                IconButton(onClick = onNext) {
+                IconButton(
+                    onClick = onNext,
+                    modifier = Modifier.size(36.dp),
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Next",
                         tint = TextDim,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
             val progress = durationMs?.takeIf { it > 0 }?.let { (positionMs.toFloat() / it).coerceIn(0f, 1f) } ?: 0f
             LinearProgressIndicator(
                 progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                modifier = Modifier.fillMaxWidth().height(2.dp),
                 color = AccentColor,
-                trackColor = Color.White.copy(alpha = 0.12f),
+                trackColor = Color.White.copy(alpha = 0.08f),
             )
         }
     }
@@ -5644,13 +5979,26 @@ private fun NowPlayingScreen(
                         )
                     }
                     IconButton(
-                        onClick = onStop,
+                        onClick = {
+                            val next = when (translateTarget) {
+                                null -> {
+                                    val currentLines = lyricSources.getOrNull(selectedLyricIdx)?.lines ?: emptyList()
+                                    val sample = currentLines.take(8).joinToString(" ") { it.text.lowercase() }
+                                    val looksId = listOf(" yang ", " aku ", " kamu ", " dan ", " tidak ", " tak ", " ini ", " ku ").any { sample.contains(it) }
+                                    if (looksId) "en" else "id"
+                                }
+                                "id" -> "en"
+                                else -> null
+                            }
+                            if (next != null) showLyrics = true
+                            onToggleTranslate(next)
+                        },
                         modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
-                            Icons.Rounded.Stop,
-                            contentDescription = "Stop",
-                            tint = TextDim,
+                            Icons.Rounded.Translate,
+                            contentDescription = "Terjemahkan lirik",
+                            tint = if (translateTarget != null || isTranslating) Color(0xFF3EA6FF) else TextDim,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -5772,41 +6120,6 @@ private fun NowPlayingScreen(
                                     selectedLabelColor = Color.White,
                                     containerColor = SurfaceCard,
                                     labelColor = TextDim,
-                                ),
-                            )
-                        }
-                        item {
-                            val transLabel = when {
-                                isTranslating -> "Menerjemahkan..."
-                                translateTarget == "id" -> "Terjemah: ID"
-                                translateTarget == "en" -> "Terjemah: EN"
-                                else -> "Terjemahkan"
-                            }
-                            FilterChip(
-                                selected = translateTarget != null,
-                                onClick = {
-                                    val next = when (translateTarget) {
-                                        null -> {
-                                            val sample = lines.take(8).joinToString(" ") { it.text.lowercase() }
-                                            val looksId = listOf(" yang ", " aku ", " kamu ", " dan ", " tidak ", " tak ", " ini ", " ku ").any { sample.contains(it) }
-                                            if (looksId) "en" else "id"
-                                        }
-                                        "id" -> "en"
-                                        else -> null
-                                    }
-                                    onToggleTranslate(next)
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(14.dp))
-                                },
-                                label = { Text(transLabel, fontSize = 11.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Color(0xFF3EA6FF),
-                                    selectedLabelColor = Color.Black,
-                                    selectedLeadingIconColor = Color.Black,
-                                    containerColor = SurfaceCard,
-                                    labelColor = TextDim,
-                                    iconColor = TextDim,
                                 ),
                             )
                         }
