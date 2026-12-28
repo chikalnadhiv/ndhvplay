@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { getPool } from "@/lib/db";
+import { setDevicesBannedForUser } from "@/lib/device-ban";
 
 export async function GET(
   _request: Request,
@@ -95,6 +96,7 @@ export async function PATCH(
         [id]
       );
     }
+    await setDevicesBannedForUser(id, banned, banReason);
 
     return NextResponse.json({ user: rows[0] });
   } catch (error) {

@@ -108,6 +108,12 @@ pub enum MobileEvent {
         lines: Vec<LyricLinePayload>,
         sources: Vec<LyricSourcePayload>,
     },
+    LyricsTranslated {
+        video_id: String,
+        source: String,
+        target: String,
+        lines: Vec<Option<String>>,
+    },
     JamWelcome {
         you: String,
         host: String,
@@ -273,7 +279,7 @@ impl CoreSession {
     }
 
     pub fn set_volume(&self, volume: f32) {
-        self.audio.send(AudioCmd::Volume(volume.clamp(0.0, 1.0)));
+        self.audio.set_volume(volume.clamp(0.0, 1.0));
     }
 
     pub fn apply_settings(&self, json: &str) {
@@ -337,11 +343,12 @@ impl CoreSession {
         .to_string()
     }
 
-    pub fn auth_sign_in_json(&self, email: &str, password: &str) -> String {
+    pub fn auth_sign_in_json(&self, email: &str, password: &str, device_id: &str) -> String {
         let Some(url) = crate::auth::base_url() else {
             return serde_json::json!({ "ok": false, "error": "Auth server is not configured" }).to_string();
         };
-        match crate::auth::sign_in(&url, email, password) {
+        let dev = (!device_id.trim().is_empty()).then_some(device_id.trim());
+        match crate::auth::sign_in_with_device(&url, email, password, dev) {
             Ok(session) => {
                 if let Err(e) = crate::auth::save_session(&self.data_dir, &session) {
                     log::warn!("failed to save auth session: {e:#}");
@@ -352,11 +359,12 @@ impl CoreSession {
         }
     }
 
-    pub fn auth_sign_up_json(&self, name: &str, email: &str, password: &str) -> String {
+    pub fn auth_sign_up_json(&self, name: &str, email: &str, password: &str, device_id: &str) -> String {
         let Some(url) = crate::auth::base_url() else {
             return serde_json::json!({ "ok": false, "error": "Auth server is not configured" }).to_string();
         };
-        match crate::auth::sign_up(&url, name, email, password) {
+        let dev = (!device_id.trim().is_empty()).then_some(device_id.trim());
+        match crate::auth::sign_up_with_device(&url, name, email, password, dev) {
             Ok(session) => {
                 if let Err(e) = crate::auth::save_session(&self.data_dir, &session) {
                     log::warn!("failed to save auth session: {e:#}");
@@ -599,6 +607,18 @@ impl CoreSession {
         self.backend.request(Req::Lyrics { track, edit: 0 });
     }
 
+    pub fn translate_lyrics(&self, video_id: String, source: String, lines: Vec<String>, target: String, generation: u64) {
+        self.backend.request(Req::LyricsExtras {
+            video_id,
+            source,
+            lines,
+            lang: None,
+            target,
+            translate: true,
+            generation,
+        });
+    }
+
     /// Returns the current playback state without blocking.
     pub fn playback_snapshot(&self) -> PlaybackSnapshot {
         PlaybackSnapshot {
@@ -727,6 +747,14 @@ impl CoreSession {
                         })
                         .unwrap_or_default();
                     out.push(MobileEvent::LyricsLoaded { video_id, synced, lines, sources });
+                }
+                Resp::LyricsExtras { video_id, source, target, extras, .. } => {
+                    out.push(MobileEvent::LyricsTranslated {
+                        video_id,
+                        source,
+                        target,
+                        lines: extras.trans,
+                    });
                 }
                 Resp::VideoStream { video_id, stream, .. } => {
                     let (url, hls, user_agent, width, height) = match stream {
@@ -957,13 +985,15 @@ pub mod ffi {
         session: *mut CoreSession,
         email: *const c_char,
         password: *const c_char,
+        device_id: *const c_char,
     ) -> *mut c_char {
         let Some(s) = (unsafe { session.as_ref() }) else {
             return std::ptr::null_mut();
         };
         let e = unsafe { cstr_to_str(email) }.unwrap_or_default();
         let p = unsafe { cstr_to_str(password) }.unwrap_or_default();
-        to_c_string(s.auth_sign_in_json(e, p))
+        let d = unsafe { cstr_to_str(device_id) }.unwrap_or_default();
+        to_c_string(s.auth_sign_in_json(e, p, d))
     }
 
     /// Registers a new account against Neon Auth. Caller must free with [`ndhvplay_free_string`].
@@ -976,6 +1006,7 @@ pub mod ffi {
         name: *const c_char,
         email: *const c_char,
         password: *const c_char,
+        device_id: *const c_char,
     ) -> *mut c_char {
         let Some(s) = (unsafe { session.as_ref() }) else {
             return std::ptr::null_mut();
@@ -983,7 +1014,8 @@ pub mod ffi {
         let n = unsafe { cstr_to_str(name) }.unwrap_or_default();
         let e = unsafe { cstr_to_str(email) }.unwrap_or_default();
         let p = unsafe { cstr_to_str(password) }.unwrap_or_default();
-        to_c_string(s.auth_sign_up_json(n, e, p))
+        let d = unsafe { cstr_to_str(device_id) }.unwrap_or_default();
+        to_c_string(s.auth_sign_up_json(n, e, p, d))
     }
 
     /// Verifies the stored Neon Auth session. Caller must free with [`ndhvplay_free_string`].
@@ -1161,6 +1193,26 @@ pub mod ffi {
         let Some(id) = (unsafe { cstr_to_str(video_id) }) else { return };
         if !id.is_empty() {
             s.request_video(id.to_owned(), max_height.max(240));
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ndhvplay_translate_lyrics(
+        session: *mut CoreSession,
+        video_id: *const c_char,
+        source: *const c_char,
+        lines_json: *const c_char,
+        target: *const c_char,
+        generation: u64,
+    ) {
+        let Some(s) = (unsafe { session.as_ref() }) else { return };
+        let Some(id) = (unsafe { cstr_to_str(video_id) }) else { return };
+        let src = unsafe { cstr_to_str(source) }.unwrap_or_default();
+        let raw_lines = unsafe { cstr_to_str(lines_json) }.unwrap_or("[]");
+        let tgt = unsafe { cstr_to_str(target) }.unwrap_or("id");
+        let lines: Vec<String> = serde_json::from_str(raw_lines).unwrap_or_default();
+        if !lines.is_empty() {
+            s.translate_lyrics(id.to_owned(), src.to_owned(), lines, tgt.to_owned(), generation);
         }
     }
 

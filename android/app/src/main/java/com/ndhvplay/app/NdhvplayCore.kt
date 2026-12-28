@@ -26,8 +26,8 @@ internal interface NdhvplayNative : Library {
     fun ndhvplay_set_volume(session: Pointer?, volume: Float)
     fun ndhvplay_apply_settings(session: Pointer?, json: String)
     fun ndhvplay_auth_status_json(session: Pointer?): Pointer?
-    fun ndhvplay_auth_sign_in_json(session: Pointer?, email: String, password: String): Pointer?
-    fun ndhvplay_auth_sign_up_json(session: Pointer?, name: String, email: String, password: String): Pointer?
+    fun ndhvplay_auth_sign_in_json(session: Pointer?, email: String, password: String, deviceId: String): Pointer?
+    fun ndhvplay_auth_sign_up_json(session: Pointer?, name: String, email: String, password: String, deviceId: String): Pointer?
     fun ndhvplay_auth_verify_json(session: Pointer?): Pointer?
     fun ndhvplay_auth_sign_out(session: Pointer?)
     fun ndhvplay_user_sync_pull_json(session: Pointer?): Pointer?
@@ -51,6 +51,14 @@ internal interface NdhvplayNative : Library {
     fun ndhvplay_load_explore(session: Pointer?)
     fun ndhvplay_load_home_more(session: Pointer?, token: String)
     fun ndhvplay_load_lyrics(session: Pointer?, videoId: String, title: String, artist: String?, durationSec: Int)
+    fun ndhvplay_translate_lyrics(
+        session: Pointer?,
+        videoId: String,
+        source: String,
+        linesJson: String,
+        target: String,
+        generation: Long,
+    )
     fun ndhvplay_request_video(session: Pointer?, videoId: String, maxHeight: Int)
     fun ndhvplay_playback_snapshot_json(session: Pointer?): Pointer?
     fun ndhvplay_poll_events_json(session: Pointer?): Pointer?
@@ -88,10 +96,10 @@ class NdhvplayCore(
     fun setVolume(volume: Float) = native.ndhvplay_set_volume(session, volume)
     fun applySettings(json: String) = native.ndhvplay_apply_settings(session, json)
     fun authStatusJson(): String? = takeString(native.ndhvplay_auth_status_json(session))
-    fun authSignInJson(email: String, password: String): String? =
-        takeString(native.ndhvplay_auth_sign_in_json(session, email, password))
-    fun authSignUpJson(name: String, email: String, password: String): String? =
-        takeString(native.ndhvplay_auth_sign_up_json(session, name, email, password))
+    fun authSignInJson(email: String, password: String, deviceId: String = ""): String? =
+        takeString(native.ndhvplay_auth_sign_in_json(session, email, password, deviceId))
+    fun authSignUpJson(name: String, email: String, password: String, deviceId: String = ""): String? =
+        takeString(native.ndhvplay_auth_sign_up_json(session, name, email, password, deviceId))
     fun authVerifyJson(): String? = takeString(native.ndhvplay_auth_verify_json(session))
     fun authSignOut() = native.ndhvplay_auth_sign_out(session)
     fun userSyncPullJson(): String? = takeString(native.ndhvplay_user_sync_pull_json(session))
@@ -116,6 +124,8 @@ class NdhvplayCore(
     fun loadHomeMore(token: String) = native.ndhvplay_load_home_more(session, token)
     fun loadLyrics(videoId: String, title: String, artist: String?, durationSec: Int?) =
         native.ndhvplay_load_lyrics(session, videoId, title, artist, durationSec ?: -1)
+    fun translateLyrics(videoId: String, source: String, linesJson: String, target: String, generation: Long) =
+        native.ndhvplay_translate_lyrics(session, videoId, source, linesJson, target, generation)
     fun requestVideo(videoId: String, maxHeight: Int = 480) =
         native.ndhvplay_request_video(session, videoId, maxHeight)
 

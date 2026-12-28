@@ -14,6 +14,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.ComponentActivity
@@ -75,6 +76,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -117,6 +119,7 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
@@ -333,6 +336,7 @@ class MainActivity : ComponentActivity() {
         }
         val dataDir = filesDir.resolve("ndhvplay").apply { mkdirs() }.absolutePath
         val lang = Locale.getDefault().toLanguageTag()
+        UpdateCheckWorker.schedule(applicationContext)
 
         setContent {
             MaterialTheme(colorScheme = NdhvplayColorScheme) {
@@ -795,7 +799,7 @@ private fun compareVersions(remote: String, current: String): Int {
     return 0
 }
 
-private fun checkAppUpdate(currentVersion: String): AppUpdateInfo? {
+internal fun checkAppUpdate(currentVersion: String): AppUpdateInfo? {
     return runCatching {
         val conn = (URL("https://api.github.com/repos/chikalnadhiv/ndhvplay/releases?per_page=10").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -838,7 +842,7 @@ private fun checkAppUpdate(currentVersion: String): AppUpdateInfo? {
     }.getOrNull()
 }
 
-private fun postUpdateNotification(context: Context, info: AppUpdateInfo) {
+internal fun postUpdateNotification(context: Context, info: AppUpdateInfo) {
     val nm = context.getSystemService(NotificationManager::class.java) ?: return
     val channelId = "ndhvplay_updates"
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -919,6 +923,11 @@ private fun greeting(): String {
 private fun NdhvplayApp(dataDir: String, language: String) {
     val activity = LocalContext.current as? ComponentActivity
     val appContext = LocalContext.current.applicationContext
+    val deviceId = remember {
+        runCatching {
+            Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
+    }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val prefs = remember { appContext.getSharedPreferences("ndhvplay_prefs", Context.MODE_PRIVATE) }
@@ -935,6 +944,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateDownloadProgress by remember { mutableStateOf<Float?>(null) }
     var updateErrorMsg by remember { mutableStateOf<String?>(null) }
+    var showUpToDateDialog by remember { mutableStateOf(false) }
 
     val runUpdateCheck: () -> Unit = {
         if (!isCheckingUpdate) {
@@ -949,6 +959,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                     postUpdateNotification(appContext, found)
                 } else {
                     latestCheckText = "Anda menggunakan versi terbaru (1.2.2)."
+                    showUpToDateDialog = true
                 }
             }
         }
@@ -1086,6 +1097,9 @@ private fun NdhvplayApp(dataDir: String, language: String) {
     var currentTrack by remember { mutableStateOf(loadLastTrack(appContext)) }
     var lyricSources by remember { mutableStateOf<List<LyricSourceUi>>(emptyList()) }
     var selectedLyricIdx by remember { mutableStateOf(0) }
+    var translatedLyrics by remember { mutableStateOf<List<String?>>(emptyList()) }
+    var translateTarget by remember { mutableStateOf<String?>(null) }
+    var isTranslating by remember { mutableStateOf(false) }
     var videoStream by remember { mutableStateOf<VideoStreamUi?>(null) }
     var isVideoLoading by remember { mutableStateOf(false) }
     var generation by remember { mutableLongStateOf(0L) }
@@ -1125,6 +1139,9 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                 saveLastTrack(appContext, item)
                 lyricSources = emptyList()
                 selectedLyricIdx = 0
+                translatedLyrics = emptyList()
+                translateTarget = null
+                isTranslating = false
                 videoStream = null
                 isVideoLoading = false
                 lastError = null
@@ -1380,6 +1397,9 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                                     saveLastTrack(appContext, t)
                                     lyricSources = emptyList()
                                     selectedLyricIdx = 0
+                                    translatedLyrics = emptyList()
+                                    translateTarget = null
+                                    isTranslating = false
                                     videoStream = null
                                     isVideoLoading = false
                                     core.play(vid, generation, pos)
@@ -1408,6 +1428,16 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                         }
                         "JamReconnecting" -> {
                             jamStatusMsg = "Menghubungkan ulang..."
+                        }
+                        "LyricsTranslated" -> {
+                            val data = ev.getJSONObject("data")
+                            if (data.optString("video_id") == currentTrack?.id) {
+                                isTranslating = false
+                                val arr = data.optJSONArray("lines") ?: JSONArray()
+                                translatedLyrics = (0 until arr.length()).map { idx ->
+                                    if (arr.isNull(idx)) null else arr.optString(idx).takeIf { it.isNotEmpty() && it != "null" }
+                                }
+                            }
                         }
                         "SearchResults" -> {
                             val data = ev.getJSONObject("data")
@@ -1942,7 +1972,37 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                     track = track,
                     lyricSources = lyricSources,
                     selectedLyricIdx = selectedLyricIdx,
-                    onSelectLyricSource = { selectedLyricIdx = it },
+                    onSelectLyricSource = {
+                        selectedLyricIdx = it
+                        translatedLyrics = emptyList()
+                        translateTarget = null
+                        isTranslating = false
+                    },
+                    translatedLyrics = translatedLyrics,
+                    translateTarget = translateTarget,
+                    isTranslating = isTranslating,
+                    onToggleTranslate = { targetLang ->
+                        if (targetLang == null) {
+                            translateTarget = null
+                            translatedLyrics = emptyList()
+                            isTranslating = false
+                        } else {
+                            val src = lyricSources.getOrNull(selectedLyricIdx)
+                            if (src != null && src.lines.isNotEmpty()) {
+                                translateTarget = targetLang
+                                isTranslating = true
+                                val arr = JSONArray()
+                                src.lines.forEach { arr.put(it.text) }
+                                core.translateLyrics(
+                                    track.id,
+                                    src.provider,
+                                    arr.toString(),
+                                    targetLang,
+                                    generation,
+                                )
+                            }
+                        }
+                    },
                     videoStream = videoStream,
                     isVideoLoading = isVideoLoading,
                     onRequestVideo = {
@@ -2013,15 +2073,81 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             )
         }
 
+        if (showUpToDateDialog) {
+            Dialog(
+                onDismissRequest = { showUpToDateDialog = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF14131A),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp)
+                        .border(1.dp, Hairline, RoundedCornerShape(24.dp)),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF10B981).copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = Color(0xFF34D399),
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Aplikasi Sudah Terbaru",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Anda sudah menggunakan ndhvplay versi terbaru (v1.2.2). Belum ada pembaruan baru yang tersedia.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextDim,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Button(
+                            onClick = { showUpToDateDialog = false },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AccentColor,
+                                contentColor = Color.White,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                        ) {
+                            Text("OK", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
         if (showAuthGate) {
             AuthGateDialog(
                 mandatory = authGateMandatory,
                 songsPlayedCount = songsPlayedCount,
                 onSignIn = { email, password ->
-                    withContext(Dispatchers.IO) { core.authSignInJson(email, password) }
+                    withContext(Dispatchers.IO) { core.authSignInJson(email, password, deviceId) }
                 },
                 onSignUp = { name, email, password ->
-                    withContext(Dispatchers.IO) { core.authSignUpJson(name, email, password) }
+                    withContext(Dispatchers.IO) { core.authSignUpJson(name, email, password, deviceId) }
                 },
                 onAuthenticated = { user ->
                     authUser = user
@@ -2097,6 +2223,10 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                             }
                             Button(
                                 onClick = {
+                                    core.stop()
+                                    PlaybackService.stop(appContext)
+                                    isPlaying = false
+                                    showNowPlaying = false
                                     core.authSignOut()
                                     authUser = null
                                     showSignOutDialog = false
@@ -2183,7 +2313,10 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                             Button(
                                 onClick = {
                                     showExitDialog = false
-                                    activity?.finish()
+                                    core.stop()
+                                    PlaybackService.stop(appContext)
+                                    isPlaying = false
+                                    activity?.finishAffinity()
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
@@ -5187,9 +5320,15 @@ private fun MutedVideoPlayer(
     val context = LocalContext.current
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var prepared by remember { mutableStateOf(false) }
+    var lastSeekWallMs by remember { mutableLongStateOf(0L) }
+    var prevAudioPosMs by remember { mutableLongStateOf(-1L) }
+    val latestPosMs by rememberUpdatedState(positionMs)
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
 
     DisposableEffect(url) {
         prepared = false
+        lastSeekWallMs = 0L
+        prevAudioPosMs = -1L
         val mp = MediaPlayer()
         mediaPlayer = mp
         onDispose {
@@ -5211,10 +5350,19 @@ private fun MutedVideoPlayer(
     LaunchedEffect(prepared, positionMs) {
         val mp = mediaPlayer ?: return@LaunchedEffect
         if (!prepared) return@LaunchedEffect
+        val userJumped = prevAudioPosMs >= 0L && kotlin.math.abs(positionMs - prevAudioPosMs) > 2500L
+        prevAudioPosMs = positionMs
+        val now = System.currentTimeMillis()
         runCatching {
             val diff = kotlin.math.abs(mp.currentPosition.toLong() - positionMs)
-            if (diff > 1200L) {
-                mp.seekTo(positionMs.toInt())
+            if (userJumped || (diff > 3000L && now - lastSeekWallMs > 5000L)) {
+                lastSeekWallMs = now
+                val target = positionMs + 180L
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    mp.seekTo(target, MediaPlayer.SEEK_CLOSEST)
+                } else {
+                    mp.seekTo(target.toInt())
+                }
             }
         }
     }
@@ -5232,11 +5380,34 @@ private fun MutedVideoPlayer(
                             mp.setDataSource(context, Uri.parse(url), headers)
                             mp.setSurface(Surface(st))
                             mp.setVolume(0f, 0f)
+                            mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT)
+                            mp.setOnInfoListener { infoMp, what, _ ->
+                                if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END && prepared) {
+                                    val target = latestPosMs + 180L
+                                    lastSeekWallMs = System.currentTimeMillis()
+                                    runCatching {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                            infoMp.seekTo(target, MediaPlayer.SEEK_CLOSEST)
+                                        } else {
+                                            infoMp.seekTo(target.toInt())
+                                        }
+                                    }
+                                }
+                                false
+                            }
                             mp.setOnPreparedListener { readyMp ->
                                 prepared = true
                                 readyMp.setVolume(0f, 0f)
-                                if (positionMs > 0L) readyMp.seekTo(positionMs.toInt())
-                                if (isPlaying) readyMp.start()
+                                lastSeekWallMs = System.currentTimeMillis()
+                                val target = latestPosMs + 220L
+                                if (target > 220L) {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        readyMp.seekTo(target, MediaPlayer.SEEK_CLOSEST)
+                                    } else {
+                                        readyMp.seekTo(target.toInt())
+                                    }
+                                }
+                                if (latestIsPlaying) readyMp.start()
                             }
                             mp.prepareAsync()
                         }
@@ -5257,6 +5428,10 @@ private fun NowPlayingScreen(
     lyricSources: List<LyricSourceUi>,
     selectedLyricIdx: Int,
     onSelectLyricSource: (Int) -> Unit,
+    translatedLyrics: List<String?>,
+    translateTarget: String?,
+    isTranslating: Boolean,
+    onToggleTranslate: (String?) -> Unit,
     videoStream: VideoStreamUi?,
     isVideoLoading: Boolean,
     onRequestVideo: () -> Unit,
@@ -5364,58 +5539,154 @@ private fun NowPlayingScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp),
         ) {
-            Row(
+            Box(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconButton(onClick = onCollapse) {
+                IconButton(
+                    onClick = onCollapse,
+                    modifier = Modifier.align(Alignment.CenterStart).size(40.dp),
+                ) {
                     Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Collapse", tint = TextPrimary)
                 }
                 Text(
                     text = statusText.ifEmpty { "Now Playing" },
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = TextDim,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 110.dp),
                 )
-                Row {
+                Row(
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     IconButton(
                         onClick = {
                             showVideo = !showVideo
-                            if (showVideo) {
-                                showLyrics = false
-                                if (videoStream == null && !isVideoLoading) {
-                                    onRequestVideo()
-                                }
+                            if (showVideo && videoStream == null && !isVideoLoading) {
+                                onRequestVideo()
                             }
                         },
+                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Videocam,
                             contentDescription = "Video",
                             tint = if (showVideo) AccentColor else TextDim,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    IconButton(onClick = onAddToPlaylist) {
-                        Icon(Icons.Rounded.PlaylistAdd, contentDescription = "Add to playlist", tint = TextDim)
+                    IconButton(
+                        onClick = onAddToPlaylist,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlaylistAdd,
+                            contentDescription = "Add to playlist",
+                            tint = TextDim,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                     IconButton(
-                        onClick = {
-                            showLyrics = !showLyrics
-                            if (showLyrics) showVideo = false
-                        },
+                        onClick = { showLyrics = !showLyrics },
+                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Lyrics,
                             contentDescription = "Lyrics",
                             tint = if (showLyrics) AccentColor else TextDim,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    IconButton(onClick = onStop) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "Stop", tint = TextDim)
+                    IconButton(
+                        onClick = onStop,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Stop,
+                            contentDescription = "Stop",
+                            tint = TextDim,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            if (showVideo) {
+                Box(
+                    modifier = if (showLyrics) {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 4.dp)
+                    } else {
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp)
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (videoStream != null) {
+                        val ratio = if (videoStream.width > 0 && videoStream.height > 0) {
+                            (videoStream.width.toFloat() / videoStream.height.toFloat()).coerceIn(0.6f, 2.2f)
+                        } else {
+                            16f / 9f
+                        }
+                        MutedVideoPlayer(
+                            url = videoStream.url,
+                            userAgent = videoStream.userAgent,
+                            isPlaying = isPlaying,
+                            positionMs = positionMs,
+                            modifier = if (showLyrics) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .sizeIn(maxHeight = 200.dp)
+                                    .aspectRatio(ratio)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.Black)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(ratio)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.Black)
+                            },
+                        )
+                    } else {
+                        Box(contentAlignment = Alignment.Center) {
+                            TrackThumbnail(
+                                url = highResThumbUrl(track.thumbUrl),
+                                contentScale = if (track.thumbUrl?.contains("ytimg.com") == true) ContentScale.Fit else ContentScale.Crop,
+                                modifier = if (showLyrics) {
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .sizeIn(maxHeight = 180.dp)
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                } else {
+                                    Modifier
+                                        .sizeIn(maxWidth = 360.dp, maxHeight = 360.dp)
+                                        .fillMaxWidth(0.92f)
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                },
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                if (isVideoLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = AccentColor, strokeWidth = 2.5.dp)
+                                } else {
+                                    Text("Video tidak tersedia untuk lagu ini", color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -5459,6 +5730,41 @@ private fun NowPlayingScreen(
                                     selectedLabelColor = Color.White,
                                     containerColor = SurfaceCard,
                                     labelColor = TextDim,
+                                ),
+                            )
+                        }
+                        item {
+                            val transLabel = when {
+                                isTranslating -> "Menerjemahkan..."
+                                translateTarget == "id" -> "Terjemah: ID"
+                                translateTarget == "en" -> "Terjemah: EN"
+                                else -> "Terjemahkan"
+                            }
+                            FilterChip(
+                                selected = translateTarget != null,
+                                onClick = {
+                                    val next = when (translateTarget) {
+                                        null -> {
+                                            val sample = lines.take(8).joinToString(" ") { it.text.lowercase() }
+                                            val looksId = listOf(" yang ", " aku ", " kamu ", " dan ", " tidak ", " tak ", " ini ", " ku ").any { sample.contains(it) }
+                                            if (looksId) "en" else "id"
+                                        }
+                                        "id" -> "en"
+                                        else -> null
+                                    }
+                                    onToggleTranslate(next)
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(14.dp))
+                                },
+                                label = { Text(transLabel, fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Color(0xFF3EA6FF),
+                                    selectedLabelColor = Color.Black,
+                                    selectedLeadingIconColor = Color.Black,
+                                    containerColor = SurfaceCard,
+                                    labelColor = TextDim,
+                                    iconColor = TextDim,
                                 ),
                             )
                         }
@@ -5530,10 +5836,7 @@ private fun NowPlayingScreen(
                                     }
                                 }
                             }
-                            Text(
-                                text = rendered,
-                                fontSize = 21.sp,
-                                lineHeight = 28.sp,
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .graphicsLayer {
@@ -5544,62 +5847,27 @@ private fun NowPlayingScreen(
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable(enabled = synced) { onSeek(line.startMs) }
                                     .padding(vertical = 2.dp),
-                            )
-                        }
-                    }
-                }
-            } else if (showVideo) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(vertical = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (videoStream != null) {
-                        val ratio = if (videoStream.width > 0 && videoStream.height > 0) {
-                            (videoStream.width.toFloat() / videoStream.height.toFloat()).coerceIn(0.6f, 2.2f)
-                        } else {
-                            16f / 9f
-                        }
-                        MutedVideoPlayer(
-                            url = videoStream.url,
-                            userAgent = videoStream.userAgent,
-                            isPlaying = isPlaying,
-                            positionMs = positionMs,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(ratio)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.Black),
-                        )
-                    } else {
-                        Box(contentAlignment = Alignment.Center) {
-                            TrackThumbnail(
-                                url = highResThumbUrl(track.thumbUrl),
-                                contentScale = if (track.thumbUrl?.contains("ytimg.com") == true) ContentScale.Fit else ContentScale.Crop,
-                                modifier = Modifier
-                                    .sizeIn(maxWidth = 360.dp, maxHeight = 360.dp)
-                                    .fillMaxWidth(0.92f)
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(16.dp)),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.Black.copy(alpha = 0.65f))
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
                             ) {
-                                if (isVideoLoading) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = AccentColor, strokeWidth = 2.5.dp)
-                                } else {
-                                    Text("Video tidak tersedia untuk lagu ini", color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    text = rendered,
+                                    fontSize = 21.sp,
+                                    lineHeight = 28.sp,
+                                )
+                                val trans = translatedLyrics.getOrNull(idx)
+                                if (translateTarget != null && !trans.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = trans,
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                        color = if (isActive) TextPrimary.copy(alpha = 0.85f) else TextDim.copy(alpha = 0.65f),
+                                    )
                                 }
                             }
                         }
                     }
                 }
-            } else {
+            } else if (!showVideo) {
                 Box(
                     modifier = Modifier
                         .weight(1f)

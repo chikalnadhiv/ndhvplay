@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getNeonAuthBaseUrl, getPool } from "@/lib/db";
+import { getBannedDeviceReason, recordUserDevice } from "@/lib/device-ban";
 import { buildAuthHeaders, forwardAuthHeaders } from "@/lib/neon-auth";
 
 export async function POST(request: Request) {
@@ -12,9 +13,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const { email, password } = (await request.json()) as {
+    const { email, password, deviceId } = (await request.json()) as {
       email?: string;
       password?: string;
+      deviceId?: string;
     };
 
     if (!email || !password) {
@@ -22,6 +24,11 @@ export async function POST(request: Request) {
         { error: "Email and password are required" },
         { status: 400 }
       );
+    }
+
+    const deviceBanReason = await getBannedDeviceReason(deviceId);
+    if (deviceBanReason) {
+      return NextResponse.json({ error: deviceBanReason }, { status: 403 });
     }
 
     const pool = getPool();
@@ -55,9 +62,11 @@ export async function POST(request: Request) {
     }
 
     const headerToken = res.headers.get("set-auth-token");
+    const user = data.user ?? data;
+    await recordUserDevice(user?.id, deviceId);
     const response = NextResponse.json({
       token: data.token ?? headerToken ?? undefined,
-      user: data.user ?? data,
+      user,
     });
     forwardAuthHeaders(res, response);
     return response;

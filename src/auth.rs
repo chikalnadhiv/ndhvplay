@@ -246,18 +246,56 @@ fn parse_session_response(body: &str, existing: &Session) -> Option<Session> {
 }
 
 pub fn sign_up(base_url: &str, name: &str, email: &str, password: &str) -> Result<Session, String> {
+    sign_up_with_device(base_url, name, email, password, None)
+}
+
+pub fn sign_up_with_device(
+    base_url: &str,
+    name: &str,
+    email: &str,
+    password: &str,
+    device_id: Option<&str>,
+) -> Result<Session, String> {
     validate_register_input(name, email, password)?;
     let path = if uses_site_api(base_url) { "register" } else { "sign-up/email" };
     let url = format!("{base_url}/{path}");
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "name": name.trim(),
         "email": email.trim(),
         "password": password,
     });
+    if let Some(did) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
+        payload["deviceId"] = serde_json::json!(did);
+    }
     run_async(async move {
         let client = crate::proxy::http();
         let req = attach_auth_headers(client.post(&url), base_url, None).json(&payload);
-        let resp = req.send().await.map_err(|e| crate::tr!("auth-error-network", error = e.to_string()))?;
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                if uses_site_api(base_url) {
+                    if let Some(fallback) = neon_auth_base_url().filter(|f| f != base_url) {
+                        let fb_url = format!("{fallback}/sign-up/email");
+                        let fb_req = attach_auth_headers(client.post(&fb_url), &fallback, None).json(&payload);
+                        if let Ok(fb_resp) = fb_req.send().await {
+                            let status = fb_resp.status();
+                            let header_token = fb_resp
+                                .headers()
+                                .get("set-auth-token")
+                                .and_then(|v| v.to_str().ok())
+                                .map(str::to_owned);
+                            let cookie = extract_cookies(fb_resp.headers());
+                            let body = fb_resp.text().await.map_err(|err| crate::tr!("auth-error-network", error = err.to_string()))?;
+                            if !status.is_success() {
+                                return Err(parse_error_message(&body, status));
+                            }
+                            return parse_auth_response(&body, header_token.as_deref(), cookie);
+                        }
+                    }
+                }
+                return Err(crate::tr!("auth-error-network", error = e.to_string()));
+            }
+        };
         let status = resp.status();
         let header_token = resp
             .headers()
@@ -274,17 +312,54 @@ pub fn sign_up(base_url: &str, name: &str, email: &str, password: &str) -> Resul
 }
 
 pub fn sign_in(base_url: &str, email: &str, password: &str) -> Result<Session, String> {
+    sign_in_with_device(base_url, email, password, None)
+}
+
+pub fn sign_in_with_device(
+    base_url: &str,
+    email: &str,
+    password: &str,
+    device_id: Option<&str>,
+) -> Result<Session, String> {
     validate_login_input(email, password)?;
     let path = if uses_site_api(base_url) { "login" } else { "sign-in/email" };
     let url = format!("{base_url}/{path}");
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "email": email.trim(),
         "password": password,
     });
+    if let Some(did) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
+        payload["deviceId"] = serde_json::json!(did);
+    }
     run_async(async move {
         let client = crate::proxy::http();
         let req = attach_auth_headers(client.post(&url), base_url, None).json(&payload);
-        let resp = req.send().await.map_err(|e| crate::tr!("auth-error-network", error = e.to_string()))?;
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                if uses_site_api(base_url) {
+                    if let Some(fallback) = neon_auth_base_url().filter(|f| f != base_url) {
+                        let fb_url = format!("{fallback}/sign-in/email");
+                        let fb_req = attach_auth_headers(client.post(&fb_url), &fallback, None).json(&payload);
+                        if let Ok(fb_resp) = fb_req.send().await {
+                            let status = fb_resp.status();
+                            let header_token = fb_resp
+                                .headers()
+                                .get("set-auth-token")
+                                .and_then(|v| v.to_str().ok())
+                                .map(str::to_owned);
+                            let cookie = extract_cookies(fb_resp.headers());
+                            let body = fb_resp.text().await.map_err(|err| crate::tr!("auth-error-network", error = err.to_string()))?;
+                            if !status.is_success() {
+                                return Err(parse_error_message(&body, status));
+                            }
+                            return parse_auth_response(&body, header_token.as_deref(), cookie);
+                        }
+                    }
+                }
+                return Err(crate::tr!("auth-error-network", error = e.to_string()));
+            }
+        };
         let status = resp.status();
         let header_token = resp
             .headers()
