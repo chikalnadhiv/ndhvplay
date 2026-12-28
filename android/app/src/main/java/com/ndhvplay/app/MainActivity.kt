@@ -923,6 +923,12 @@ private fun greeting(): String {
 private fun NdhvplayApp(dataDir: String, language: String) {
     val activity = LocalContext.current as? ComponentActivity
     val appContext = LocalContext.current.applicationContext
+    val currentAppVersion = remember {
+        runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: "1.2.3"
+    }
     val deviceId = remember {
         runCatching {
             Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID)
@@ -940,7 +946,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
     var authGateMandatory by remember { mutableStateOf(false) }
 
     var pendingUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
-    var latestCheckText by remember { mutableStateOf("Anda menggunakan versi terbaru (1.2.2).") }
+    var latestCheckText by remember { mutableStateOf("Anda menggunakan versi terbaru ($currentAppVersion).") }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateDownloadProgress by remember { mutableStateOf<Float?>(null) }
     var updateErrorMsg by remember { mutableStateOf<String?>(null) }
@@ -951,14 +957,14 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             isCheckingUpdate = true
             updateErrorMsg = null
             kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
-                val found = withContext(Dispatchers.IO) { checkAppUpdate("1.2.2") }
+                val found = withContext(Dispatchers.IO) { checkAppUpdate(currentAppVersion) }
                 isCheckingUpdate = false
                 if (found != null) {
                     pendingUpdate = found
                     latestCheckText = "Pembaruan v${found.version} tersedia!"
                     postUpdateNotification(appContext, found)
                 } else {
-                    latestCheckText = "Anda menggunakan versi terbaru (1.2.2)."
+                    latestCheckText = "Anda menggunakan versi terbaru ($currentAppVersion)."
                     showUpToDateDialog = true
                 }
             }
@@ -1003,7 +1009,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             put("eq_preset", prefs.getString("set_eq_preset", "Flat") ?: "Flat")
         }.toString()
         core.applySettings(initialSettings)
-        val foundUpdate = withContext(Dispatchers.IO) { checkAppUpdate("1.2.2") }
+        val foundUpdate = withContext(Dispatchers.IO) { checkAppUpdate(currentAppVersion) }
         if (foundUpdate != null) {
             pendingUpdate = foundUpdate
             latestCheckText = "Pembaruan v${foundUpdate.version} tersedia!"
@@ -1832,7 +1838,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             exit = slideOutVertically(targetOffsetY = { it }),
         ) {
             WhatsNewScreen(
-                currentVersion = "1.2.2",
+                currentVersion = currentAppVersion,
                 statusText = latestCheckText,
                 isChecking = isCheckingUpdate,
                 updateInfo = pendingUpdate,
@@ -2115,7 +2121,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Anda sudah menggunakan ndhvplay versi terbaru (v1.2.2). Belum ada pembaruan baru yang tersedia.",
+                            text = "Anda sudah menggunakan ndhvplay versi terbaru (v$currentAppVersion). Belum ada pembaruan baru yang tersedia.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextDim,
                             textAlign = TextAlign.Center,
