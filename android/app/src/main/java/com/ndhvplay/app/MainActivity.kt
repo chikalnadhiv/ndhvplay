@@ -6159,6 +6159,7 @@ private fun NowPlayingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(BgObsidian)
             .background(themeBgBrush)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -6202,12 +6203,13 @@ private fun NowPlayingScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp),
         ) {
-            Box(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
                     onClick = onCollapse,
-                    modifier = Modifier.align(Alignment.CenterStart).size(40.dp),
+                    modifier = Modifier.size(36.dp),
                 ) {
                     Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Collapse", tint = TextPrimary)
                 }
@@ -6217,13 +6219,12 @@ private fun NowPlayingScreen(
                     color = TextDim,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
+                    textAlign = TextAlign.Start,
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 110.dp),
+                        .weight(1f)
+                        .padding(horizontal = 6.dp),
                 )
                 Row(
-                    modifier = Modifier.align(Alignment.CenterEnd),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(
@@ -6519,8 +6520,20 @@ private fun NowPlayingScreen(
                                 animationSpec = tween(durationMillis = 220),
                                 label = "lyricScale",
                             )
+                            val effectiveAlpha = when {
+                                !synced -> 0.9f
+                                isActive -> 1.0f
+                                activeLyricStyle == LyricStylePreset.OpacityKaraoke -> 0.20f
+                                activeLyricStyle == LyricStylePreset.AppleMusic -> 0.26f
+                                else -> animAlpha
+                            }
                             val animColor by animateColorAsState(
-                                targetValue = if (isActive || !synced) TextPrimary else TextDim,
+                                targetValue = when {
+                                    isActive && activeLyricStyle == LyricStylePreset.Burn -> Color(0xFFFF7A3D)
+                                    isActive && activeLyricStyle == LyricStylePreset.AppleMusic -> Color.White
+                                    isActive || !synced -> TextPrimary
+                                    else -> TextDim
+                                },
                                 animationSpec = tween(durationMillis = 195),
                                 label = "lyricColor",
                             )
@@ -6531,16 +6544,16 @@ private fun NowPlayingScreen(
                             }
                             val activeShadow = when (activeLyricStyle) {
                                 LyricStylePreset.LyricGlow -> Shadow(
-                                    color = themeAccentColor.copy(alpha = 0.8f),
-                                    blurRadius = 18f,
+                                    color = themeAccentColor.copy(alpha = 0.95f),
+                                    blurRadius = 26f,
                                 )
                                 LyricStylePreset.Burn -> Shadow(
-                                    color = Color(0xFFFF5722).copy(alpha = 0.85f),
-                                    blurRadius = 16f,
+                                    color = Color(0xFFFF4500).copy(alpha = 0.95f),
+                                    blurRadius = 22f,
                                 )
                                 LyricStylePreset.Spotlight -> Shadow(
-                                    color = Color.White.copy(alpha = 0.55f),
-                                    blurRadius = 14f,
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    blurRadius = 16f,
                                 )
                                 else -> null
                             }
@@ -6579,7 +6592,7 @@ private fun NowPlayingScreen(
                                 buildAnnotatedString {
                                     withStyle(
                                         SpanStyle(
-                                            color = animColor.copy(alpha = animAlpha),
+                                            color = animColor.copy(alpha = effectiveAlpha),
                                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                                             shadow = if (isActive) activeShadow else null,
                                         ),
@@ -6599,26 +6612,29 @@ private fun NowPlayingScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .then(
                                         if (isActive && activeLyricStyle == LyricStylePreset.Spotlight) {
-                                            Modifier.background(
-                                                Brush.horizontalGradient(
-                                                    colors = listOf(
-                                                        themeAccentColor.copy(alpha = 0.18f),
-                                                        Color.Transparent,
+                                            Modifier
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        colors = listOf(
+                                                            themeAccentColor.copy(alpha = 0.24f),
+                                                            themeAccentColor.copy(alpha = 0.05f),
+                                                        ),
                                                     ),
-                                                ),
-                                            )
+                                                )
+                                                .border(1.dp, themeAccentColor.copy(alpha = 0.40f), RoundedCornerShape(8.dp))
                                         } else {
                                             Modifier
                                         },
                                     )
                                     .clickable(enabled = synced) { onSeek(line.startMs) }
-                                    .padding(horizontal = if (isActive && activeLyricStyle == LyricStylePreset.Spotlight) 8.dp else 0.dp, vertical = 2.dp),
+                                    .padding(horizontal = if (isActive && activeLyricStyle == LyricStylePreset.Spotlight) 10.dp else 0.dp, vertical = if (isActive && activeLyricStyle == LyricStylePreset.Spotlight) 4.dp else 2.dp),
                             ) {
                                 Text(
                                     text = rendered,
-                                    fontSize = when (activeNpTheme) {
-                                        NowPlayingTheme.Expressive -> 23.sp
-                                        NowPlayingTheme.AppleMusicRefine -> 22.sp
+                                    fontSize = when {
+                                        activeNpTheme == NowPlayingTheme.Expressive -> 23.sp
+                                        activeLyricStyle == LyricStylePreset.AppleMusic -> 23.sp
+                                        activeNpTheme == NowPlayingTheme.AppleMusicRefine -> 22.sp
                                         else -> 21.sp
                                     },
                                     lineHeight = 29.sp,
