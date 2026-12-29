@@ -31,8 +31,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.blur
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -298,6 +304,18 @@ data class MoodGroupUi(
 )
 
 private enum class RepeatMode { Off, All, One }
+private enum class NowPlayingTheme(val id: String, val label: String, val desc: String) {
+    Default("default", "Default", "Gradien warna sampul klasik"),
+    SpinningRecord("spinning_record", "Spinning Record", "Piringan hitam berputar saat diputar"),
+    ReCover("recover", "reCover", "Latar belakang sampul album blur penuh"),
+    AppleMusicRefine("apple_music_refine", "Apple Music Refine", "Lirik besar fokus & gradien kaya"),
+    Burn("burn", "Burn", "Aksen api hangat oranye-merah"),
+    Expressive("expressive", "Expressive", "Animasi skala lirik lebih ekspresif"),
+    Spotlight("spotlight", "Spotlight", "Sorotan cahaya panggung di lirik aktif"),
+    ColorfulVocals("colorful_vocals", "Colorful Vocals", "Warna vokal mengikuti warna sampul"),
+    AppleMusic("apple_music", "Apple Music", "Gaya Apple Music dengan teks putih bersih"),
+    Material3("material_3", "Material 3", "Warna tonal dinamis dari sampul album"),
+}
 private enum class SearchFilter(val label: String) {
     All("All"),
     Songs("Songs"),
@@ -1127,6 +1145,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
     var searchPlaylists by remember { mutableStateOf<List<TrackItem>>(emptyList()) }
     var recentTracks by remember { mutableStateOf(loadRecentTracks(appContext)) }
     var playlists by remember { mutableStateOf(loadPlaylists(appContext)) }
+    var npThemeId by remember { mutableStateOf(prefs.getString("set_np_theme", "default") ?: "default") }
 
     LaunchedEffect(authUser?.id) {
         if (authUser != null) {
@@ -2053,6 +2072,11 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                 lastError = lastError,
                 authUser = authUser,
                 songsPlayedCount = songsPlayedCount,
+                npThemeId = npThemeId,
+                onSelectNpTheme = { themeId ->
+                    npThemeId = themeId
+                    prefs.edit().putString("set_np_theme", themeId).apply()
+                },
                 onVolumeChange = { v ->
                     volume = v
                     core.setVolume(v)
@@ -2108,6 +2132,11 @@ private fun NdhvplayApp(dataDir: String, language: String) {
             currentTrack?.let { track ->
                 NowPlayingScreen(
                     track = track,
+                    npThemeId = npThemeId,
+                    onSelectNpTheme = { themeId ->
+                        npThemeId = themeId
+                        prefs.edit().putString("set_np_theme", themeId).apply()
+                    },
                     lyricSources = lyricSources,
                     selectedLyricIdx = selectedLyricIdx,
                     onSelectLyricSource = {
@@ -4456,6 +4485,8 @@ private fun SettingsScreen(
     lastError: String?,
     authUser: AuthUserUi?,
     songsPlayedCount: Int,
+    npThemeId: String,
+    onSelectNpTheme: (String) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onApplySettings: (String) -> Unit,
     onOpenAuth: () -> Unit,
@@ -4886,11 +4917,39 @@ private fun SettingsScreen(
                         }
                     }
                     SettingsCategory.Themes -> {
-                        SettingsCardGroup(title = "Themes") {
-                            SettingsInfoRow(
-                                title = "Active theme",
-                                subtitle = "Obsidian Dark (Default mobile theme)",
-                            )
+                        SettingsCardGroup(title = "Tema Now Playing & Lirik") {
+                            NowPlayingTheme.entries.forEachIndexed { idx, theme ->
+                                if (idx > 0) HorizontalDivider(color = Hairline)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectNpTheme(theme.id) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                        Text(
+                                            text = theme.label,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = TextPrimary,
+                                        )
+                                        Text(
+                                            text = theme.desc,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextDim,
+                                        )
+                                    }
+                                    if (npThemeId == theme.id) {
+                                        Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = "Aktif",
+                                            tint = AccentColor,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     SettingsCategory.Appearance -> {
@@ -5901,6 +5960,8 @@ private fun MutedVideoPlayer(
 @Composable
 private fun NowPlayingScreen(
     track: TrackItem,
+    npThemeId: String,
+    onSelectNpTheme: (String) -> Unit,
     lyricSources: List<LyricSourceUi>,
     selectedLyricIdx: Int,
     onSelectLyricSource: (Int) -> Unit,
@@ -5931,17 +5992,23 @@ private fun NowPlayingScreen(
 ) {
     var showLyrics by remember { mutableStateOf(false) }
     var showVideo by remember(track.id) { mutableStateOf(false) }
+    var showThemeStrip by remember { mutableStateOf(false) }
+    val activeNpTheme = remember(npThemeId) {
+        NowPlayingTheme.entries.firstOrNull { it.id == npThemeId } ?: NowPlayingTheme.Default
+    }
     var isSeeking by remember { mutableStateOf(false) }
     var seekFraction by remember { mutableFloatStateOf(0f) }
 
     val context = LocalContext.current
     var targetThemeColor by remember { mutableStateOf(Color(0xFF281A24)) }
+    var targetVibrantColor by remember { mutableStateOf(AccentColor) }
     LaunchedEffect(track.thumbUrl) {
         val url = track.thumbUrl
         if (url.isNullOrEmpty()) {
             targetThemeColor = Color(0xFF281A24)
+            targetVibrantColor = AccentColor
         } else {
-            val extracted = withContext(Dispatchers.IO) {
+            val extractedPair = withContext(Dispatchers.IO) {
                 runCatching {
                     val req = ImageRequest.Builder(context)
                         .data(url)
@@ -5980,12 +6047,17 @@ private fun NowPlayingScreen(
                     )
                     val hsv = FloatArray(3)
                     android.graphics.Color.colorToHSV(avgColor, hsv)
-                    hsv[1] = hsv[1].coerceIn(0.25f, 0.70f)
-                    hsv[2] = hsv[2].coerceIn(0.16f, 0.28f)
-                    Color(android.graphics.Color.HSVToColor(hsv))
+                    val bgHsv = hsv.copyOf()
+                    bgHsv[1] = bgHsv[1].coerceIn(0.25f, 0.70f)
+                    bgHsv[2] = bgHsv[2].coerceIn(0.16f, 0.28f)
+                    val vibHsv = hsv.copyOf()
+                    vibHsv[1] = vibHsv[1].coerceIn(0.55f, 0.92f)
+                    vibHsv[2] = vibHsv[2].coerceIn(0.75f, 0.95f)
+                    Color(android.graphics.Color.HSVToColor(bgHsv)) to Color(android.graphics.Color.HSVToColor(vibHsv))
                 }.getOrNull()
             }
-            targetThemeColor = extracted ?: Color(0xFF281A24)
+            targetThemeColor = extractedPair?.first ?: Color(0xFF281A24)
+            targetVibrantColor = extractedPair?.second ?: AccentColor
         }
     }
     val themeTopColor by animateColorAsState(
@@ -5993,21 +6065,75 @@ private fun NowPlayingScreen(
         animationSpec = tween(durationMillis = 500),
         label = "nowPlayingThemeColor",
     )
+    val dynamicVibrant by animateColorAsState(
+        targetValue = targetVibrantColor,
+        animationSpec = tween(durationMillis = 500),
+        label = "nowPlayingVibrantColor",
+    )
+
+    val themeBgBrush = when (activeNpTheme) {
+        NowPlayingTheme.Burn -> Brush.verticalGradient(
+            colors = listOf(Color(0xFF3E1409), Color(0xFF1A0A07), BgObsidian),
+        )
+        NowPlayingTheme.Spotlight -> Brush.verticalGradient(
+            colors = listOf(Color(0xFF0A0A10), Color(0xFF07070B)),
+        )
+        NowPlayingTheme.AppleMusic, NowPlayingTheme.AppleMusicRefine -> Brush.verticalGradient(
+            colors = listOf(themeTopColor, themeTopColor.copy(alpha = 0.65f), Color(0xFF100E14)),
+        )
+        NowPlayingTheme.Material3 -> Brush.verticalGradient(
+            colors = listOf(themeTopColor.copy(alpha = 0.92f), dynamicVibrant.copy(alpha = 0.14f), BgObsidian),
+        )
+        else -> Brush.verticalGradient(
+            colors = listOf(themeTopColor, BgObsidian),
+        )
+    }
+    val themeAccentColor = when (activeNpTheme) {
+        NowPlayingTheme.Burn -> Color(0xFFFF6B2B)
+        NowPlayingTheme.ColorfulVocals, NowPlayingTheme.Material3 -> dynamicVibrant
+        NowPlayingTheme.AppleMusic, NowPlayingTheme.AppleMusicRefine -> Color.White
+        else -> AccentColor
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(themeTopColor, BgObsidian),
-                ),
-            )
+            .background(themeBgBrush)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {},
             ),
     ) {
+        if (activeNpTheme == NowPlayingTheme.ReCover) {
+            TrackThumbnail(
+                url = highResThumbUrl(track.thumbUrl),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(42.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.58f)),
+            )
+        } else if (activeNpTheme == NowPlayingTheme.Spotlight) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                dynamicVibrant.copy(alpha = 0.24f),
+                                themeTopColor.copy(alpha = 0.16f),
+                                Color.Transparent,
+                            ),
+                            radius = 750f,
+                        ),
+                    ),
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -6078,6 +6204,17 @@ private fun NowPlayingScreen(
                         )
                     }
                     IconButton(
+                        onClick = { showThemeStrip = !showThemeStrip },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Palette,
+                            contentDescription = "Tema",
+                            tint = if (showThemeStrip || activeNpTheme != NowPlayingTheme.Default) themeAccentColor else TextDim,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    IconButton(
                         onClick = {
                             val next = when (translateTarget) {
                                 null -> {
@@ -6101,6 +6238,29 @@ private fun NowPlayingScreen(
                             contentDescription = "Terjemahkan lirik",
                             tint = if (translateTarget != null || isTranslating) Color(0xFF3EA6FF) else TextDim,
                             modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showThemeStrip) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(NowPlayingTheme.entries.size) { idx ->
+                        val theme = NowPlayingTheme.entries[idx]
+                        val isSelected = theme == activeNpTheme
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSelectNpTheme(theme.id) },
+                            label = { Text(theme.label, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (themeAccentColor == Color.White) Color.White else themeAccentColor,
+                                selectedLabelColor = if (themeAccentColor == Color.White) Color.Black else Color.White,
+                                containerColor = SurfaceCard.copy(alpha = 0.78f),
+                                labelColor = TextDim,
+                            ),
                         )
                     }
                 }
@@ -6258,9 +6418,14 @@ private fun NowPlayingScreen(
                             val targetAlpha = when {
                                 !synced -> 0.9f
                                 isActive -> 1.0f
+                                activeNpTheme == NowPlayingTheme.AppleMusic || activeNpTheme == NowPlayingTheme.AppleMusicRefine -> 0.34f
                                 else -> 0.42f
                             }
-                            val targetScale = if (isActive) 1.04f else 0.96f
+                            val targetScale = when {
+                                isActive && activeNpTheme == NowPlayingTheme.Expressive -> 1.09f
+                                isActive -> 1.04f
+                                else -> 0.96f
+                            }
                             val animAlpha by animateFloatAsState(
                                 targetValue = targetAlpha,
                                 animationSpec = tween(durationMillis = 195),
@@ -6288,7 +6453,7 @@ private fun NowPlayingScreen(
                                         withStyle(
                                             SpanStyle(
                                                 color = when {
-                                                    singingNow -> AccentColor
+                                                    singingNow -> themeAccentColor
                                                     sung -> TextPrimary
                                                     else -> TextDim.copy(alpha = 0.55f)
                                                 },
@@ -6325,8 +6490,12 @@ private fun NowPlayingScreen(
                             ) {
                                 Text(
                                     text = rendered,
-                                    fontSize = 21.sp,
-                                    lineHeight = 28.sp,
+                                    fontSize = when (activeNpTheme) {
+                                        NowPlayingTheme.Expressive -> 23.sp
+                                        NowPlayingTheme.AppleMusicRefine -> 22.sp
+                                        else -> 21.sp
+                                    },
+                                    lineHeight = 29.sp,
                                 )
                                 val trans = translatedLyrics.getOrNull(idx)
                                 if (translateTarget != null && !trans.isNullOrBlank()) {
@@ -6350,15 +6519,56 @@ private fun NowPlayingScreen(
                         .padding(vertical = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    TrackThumbnail(
-                        url = highResThumbUrl(track.thumbUrl),
-                        contentScale = if (track.thumbUrl?.contains("ytimg.com") == true) ContentScale.Fit else ContentScale.Crop,
-                        modifier = Modifier
-                            .sizeIn(maxWidth = 360.dp, maxHeight = 360.dp)
-                            .fillMaxWidth(0.92f)
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(16.dp)),
-                    )
+                    if (activeNpTheme == NowPlayingTheme.SpinningRecord) {
+                        val spinTransition = rememberInfiniteTransition(label = "vinylSpin")
+                        val spinAngle by spinTransition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 360f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 12000, easing = LinearEasing),
+                                repeatMode = AnimRepeatMode.Restart,
+                            ),
+                            label = "vinylAngle",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .sizeIn(maxWidth = 310.dp, maxHeight = 310.dp)
+                                .fillMaxWidth(0.84f)
+                                .aspectRatio(1f)
+                                .graphicsLayer {
+                                    rotationZ = if (isPlaying) spinAngle else 0f
+                                }
+                                .clip(CircleShape)
+                                .background(Color(0xFF111115))
+                                .border(6.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TrackThumbnail(
+                                url = highResThumbUrl(track.thumbUrl),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize(0.76f)
+                                    .clip(CircleShape),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(BgObsidian)
+                                    .border(2.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                            )
+                        }
+                    } else {
+                        TrackThumbnail(
+                            url = highResThumbUrl(track.thumbUrl),
+                            contentScale = if (track.thumbUrl?.contains("ytimg.com") == true) ContentScale.Fit else ContentScale.Crop,
+                            modifier = Modifier
+                                .sizeIn(maxWidth = 360.dp, maxHeight = 360.dp)
+                                .fillMaxWidth(0.92f)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(if (activeNpTheme == NowPlayingTheme.Material3) 28.dp else 16.dp)),
+                        )
+                    }
                 }
             }
 
