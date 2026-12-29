@@ -21,4 +21,6 @@ site/out/
 site/tsconfig.tsbuildinfo
 android/app/build/
 android/.gradle/
+*.jks
+*.keystore
 .vscode/

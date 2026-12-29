@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
@@ -14,7 +15,9 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Debug
 import android.provider.Settings
+import java.security.MessageDigest
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.ComponentActivity
@@ -324,8 +327,34 @@ private val NdhvplayColorScheme = darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    private fun verifyReleaseIntegrity(): Boolean {
+        if (BuildConfig.DEBUG) return true
+        if (Debug.isDebuggerConnected() || Debug.waitingForDebugger()) return false
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) return false
+        val expectedSha256 = "36B4C6641610D83507A22318C6DFD4DD390202B482D34C3AFF4F54F1086C4A08"
+        val certBytes: ByteArray = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                val sigs = info.signingInfo?.apkContentsSigners
+                sigs?.firstOrNull()?.toByteArray()
+            } else {
+                @Suppress("DEPRECATION")
+                val info = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION")
+                info.signatures?.firstOrNull()?.toByteArray()
+            }
+        }.getOrNull() ?: return false
+        val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+        val hex = digest.joinToString("") { "%02X".format(it) }
+        return hex == expectedSha256
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!verifyReleaseIntegrity()) {
+            finishAffinity()
+            return
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),

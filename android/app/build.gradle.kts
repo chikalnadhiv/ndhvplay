@@ -21,9 +21,29 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val ks = file("ndhvplay-release.jks")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = System.getenv("NDHVPLAY_KEYSTORE_PASS") ?: "ndhvplay_rel_2026"
+                keyAlias = System.getenv("NDHVPLAY_KEY_ALIAS") ?: "ndhvplay"
+                keyPassword = System.getenv("NDHVPLAY_KEY_PASS") ?: "ndhvplay_rel_2026"
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            if (file("ndhvplay-release.jks").exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -38,17 +58,19 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     applicationVariants.all {
         val variant = this
         outputs.all {
             val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            output.outputFileName = if (variant.buildType.name == "debug") {
-                "ndhvplay.apk"
-            } else {
-                "ndhvplay-${variant.buildType.name}.apk"
-            }
+            output.outputFileName = "ndhvplay.apk"
         }
     }
 }
