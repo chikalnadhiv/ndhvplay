@@ -6026,11 +6026,13 @@ private fun NowPlayingScreen(
                             val next = when (translateTarget) {
                                 null -> {
                                     val currentLines = lyricSources.getOrNull(selectedLyricIdx)?.lines ?: emptyList()
-                                    val sample = currentLines.take(8).joinToString(" ") { it.text.lowercase() }
-                                    val looksId = listOf(" yang ", " aku ", " kamu ", " dan ", " tidak ", " tak ", " ini ", " ku ").any { sample.contains(it) }
-                                    if (looksId) "en" else "id"
+                                    val sample = currentLines.take(24).joinToString(" ") { it.text.lowercase() }
+                                    val idRegex = Regex("\\b(yang|aku|kamu|kau|dan|tidak|tak|ini|itu|ku|mu|nya|kita|kami|dia|untuk|dengan|dalam|dari|hati|cinta|rasa|bisa|jadi|akan|sudah|selalu|pernah|jangan|bukan|hanya|karena|karna|kalau|jika|saat|waktu|malam|hari|rindu|luka|semua|pergi|kembali|berdua|sendiri|menunggu|hilang|jatuh)\\b")
+                                    val enRegex = Regex("\\b(the|you|and|i|to|in|is|it|my|me|of|for|that|this|with|on|your|we|are|was|be|not|but|have|all|when|just|like|know|love|time|never|don't|can't|i'm|you're)\\b")
+                                    val idHits = idRegex.findAll(sample).count()
+                                    val enHits = enRegex.findAll(sample).count()
+                                    if (idHits > enHits) "en" else "id"
                                 }
-                                "id" -> "en"
                                 else -> null
                             }
                             if (next != null) showLyrics = true

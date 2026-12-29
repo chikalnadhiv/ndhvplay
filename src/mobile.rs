@@ -237,6 +237,7 @@ impl CoreSession {
         let (resp_tx, resp_rx) = unbounded();
         let backend = Backend::new(data_dir.clone(), resp_tx, audio.clone(), wake)?;
 
+        crate::lyrics::set_netease_enabled(true);
         Ok(Self {
             data_dir,
             backend,
