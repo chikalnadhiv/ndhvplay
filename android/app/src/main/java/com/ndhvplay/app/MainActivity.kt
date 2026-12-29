@@ -334,13 +334,78 @@ private enum class SearchFilter(val label: String) {
     Playlists("Playlists"),
 }
 
-private val BgObsidian = Color(0xFF0C0A0E)
-private val SurfaceGlass = Color(0xFF18151E)
-private val SurfaceCard = Color(0xFF231F2C)
-private val TextPrimary = Color(0xFFF4F1F8)
-private val TextDim = Color(0xFFB2ACBA)
-private val AccentColor = Color(0xFFE84A5F)
+private var BgObsidian by mutableStateOf(Color(0xFF0C0A0E))
+private var SurfaceGlass by mutableStateOf(Color(0xFF18151E))
+private var SurfaceCard by mutableStateOf(Color(0xFF231F2C))
+private var TextPrimary by mutableStateOf(Color(0xFFF4F1F8))
+private var TextDim by mutableStateOf(Color(0xFFB2ACBA))
+private var AccentColor by mutableStateOf(Color(0xFFE84A5F))
 private val Hairline = Color.White.copy(alpha = 0.08f)
+
+private fun applyGlobalTheme(themeId: String) {
+    when (themeId) {
+        "spinning_record" -> {
+            BgObsidian = Color(0xFF0D0C0B)
+            SurfaceGlass = Color(0xFF191714)
+            SurfaceCard = Color(0xFF26221D)
+            AccentColor = Color(0xFFF59E0B)
+        }
+        "recover" -> {
+            BgObsidian = Color(0xFF0A0D12)
+            SurfaceGlass = Color(0xFF141A23)
+            SurfaceCard = Color(0xFF1E2733)
+            AccentColor = Color(0xFF38BDF8)
+        }
+        "apple_music_refine" -> {
+            BgObsidian = Color(0xFF0F090C)
+            SurfaceGlass = Color(0xFF1C1217)
+            SurfaceCard = Color(0xFF2A1A22)
+            AccentColor = Color(0xFFFA243C)
+        }
+        "burn" -> {
+            BgObsidian = Color(0xFF120907)
+            SurfaceGlass = Color(0xFF21110D)
+            SurfaceCard = Color(0xFF301812)
+            AccentColor = Color(0xFFFF6B2B)
+        }
+        "expressive" -> {
+            BgObsidian = Color(0xFF0C0814)
+            SurfaceGlass = Color(0xFF181126)
+            SurfaceCard = Color(0xFF241A38)
+            AccentColor = Color(0xFFA855F7)
+        }
+        "spotlight" -> {
+            BgObsidian = Color(0xFF050507)
+            SurfaceGlass = Color(0xFF111116)
+            SurfaceCard = Color(0xFF1B1B22)
+            AccentColor = Color(0xFF60A5FA)
+        }
+        "colorful_vocals" -> {
+            BgObsidian = Color(0xFF07100E)
+            SurfaceGlass = Color(0xFF101E1B)
+            SurfaceCard = Color(0xFF182D28)
+            AccentColor = Color(0xFF10B981)
+        }
+        "apple_music" -> {
+            BgObsidian = Color(0xFF0A0A0C)
+            SurfaceGlass = Color(0xFF17171B)
+            SurfaceCard = Color(0xFF232329)
+            AccentColor = Color(0xFFFA2D48)
+        }
+        "material_3" -> {
+            BgObsidian = Color(0xFF0D0F17)
+            SurfaceGlass = Color(0xFF171B28)
+            SurfaceCard = Color(0xFF21273A)
+            AccentColor = Color(0xFF818CF8)
+        }
+        else -> {
+            BgObsidian = Color(0xFF0C0A0E)
+            SurfaceGlass = Color(0xFF18151E)
+            SurfaceCard = Color(0xFF231F2C)
+            AccentColor = Color(0xFFE84A5F)
+        }
+    }
+}
 
 private val NdhvplayColorScheme = darkColorScheme(
     primary = AccentColor,
@@ -396,7 +461,17 @@ class MainActivity : ComponentActivity() {
         UpdateCheckWorker.schedule(applicationContext)
 
         setContent {
-            MaterialTheme(colorScheme = NdhvplayColorScheme) {
+            val dynamicScheme = darkColorScheme(
+                primary = AccentColor,
+                onPrimary = Color.White,
+                background = BgObsidian,
+                surface = SurfaceGlass,
+                surfaceVariant = SurfaceCard,
+                onBackground = TextPrimary,
+                onSurface = TextPrimary,
+                onSurfaceVariant = TextDim,
+            )
+            MaterialTheme(colorScheme = dynamicScheme) {
                 Surface(modifier = Modifier.fillMaxSize(), color = BgObsidian) {
                     NdhvplayApp(dataDir = dataDir, language = lang)
                 }
@@ -1155,6 +1230,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
     var recentTracks by remember { mutableStateOf(loadRecentTracks(appContext)) }
     var playlists by remember { mutableStateOf(loadPlaylists(appContext)) }
     var npThemeId by remember { mutableStateOf(prefs.getString("set_np_theme", "default") ?: "default") }
+    LaunchedEffect(npThemeId) { applyGlobalTheme(npThemeId) }
     var lyricStyleId by remember { mutableStateOf(prefs.getString("set_lyric_style", "classic") ?: "classic") }
 
     LaunchedEffect(authUser?.id) {
