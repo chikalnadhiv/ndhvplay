@@ -6185,10 +6185,23 @@ private fun NowPlayingScreen(
             }
 
             if (showLyrics) {
+                var smoothPosMs by remember { mutableLongStateOf(positionMs) }
+                LaunchedEffect(positionMs, isPlaying, showLyrics) {
+                    smoothPosMs = positionMs
+                    if (isPlaying && showLyrics) {
+                        val anchorPos = positionMs
+                        val anchorWall = android.os.SystemClock.elapsedRealtime()
+                        while (true) {
+                            delay(16L)
+                            smoothPosMs = anchorPos + (android.os.SystemClock.elapsedRealtime() - anchorWall)
+                        }
+                    }
+                }
+                val lyricPosMs = (smoothPosMs - 120L).coerceAtLeast(0L)
                 val activeSource = lyricSources.getOrNull(selectedLyricIdx)
                 val lines = activeSource?.lines ?: emptyList()
                 val synced = activeSource?.synced == true
-                val activeIdx = if (synced) lines.indexOfLast { it.startMs <= positionMs } else -1
+                val activeIdx = if (synced) lines.indexOfLast { it.startMs <= lyricPosMs } else -1
                 val listState = rememberLazyListState()
                 LaunchedEffect(activeIdx, selectedLyricIdx) {
                     if (activeIdx >= 0) {
@@ -6265,9 +6278,13 @@ private fun NowPlayingScreen(
                             )
                             val rendered = if (isActive && line.parts.isNotEmpty()) {
                                 buildAnnotatedString {
-                                    line.parts.forEach { part ->
-                                        val sung = positionMs >= part.startMs
-                                        val singingNow = positionMs >= part.startMs && positionMs <= part.startMs + part.durMs
+                                    line.parts.forEachIndexed { pIdx, part ->
+                                        val nextStart = line.parts.getOrNull(pIdx + 1)?.startMs
+                                            ?: lines.getOrNull(idx + 1)?.startMs
+                                            ?: (part.startMs + 600L)
+                                        val partEndMs = if (part.durMs > 0L) part.startMs + part.durMs else nextStart
+                                        val sung = lyricPosMs >= part.startMs
+                                        val singingNow = lyricPosMs >= part.startMs && lyricPosMs < partEndMs
                                         withStyle(
                                             SpanStyle(
                                                 color = when {
