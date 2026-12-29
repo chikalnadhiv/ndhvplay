@@ -1769,6 +1769,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                         MobileTab.Home -> HomeNdhvplayView(
                             shelves = shelves,
                             currentTrack = currentTrack,
+                            isPlaying = isPlaying,
                             recentTracks = recentTracks,
                             isLoading = isHomeLoading,
                             isLoadingMore = isHomeLoadingMore,
@@ -1790,6 +1791,15 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                             authUser = authUser,
                             onOpenSettings = {
                                 if (authUser != null) showProfileDrawer = true else showSettings = true
+                            },
+                            onTogglePlay = {
+                                if (isPlaying) {
+                                    core.pause()
+                                } else if (generation == 0L) {
+                                    currentTrack?.let(playItem)
+                                } else {
+                                    core.resume()
+                                }
                             },
                             onPlay = playItem,
                         )
@@ -2453,6 +2463,7 @@ private fun navColors() = NavigationBarItemDefaults.colors(
 private fun HomeNdhvplayView(
     shelves: List<ShelfUi>,
     currentTrack: TrackItem?,
+    isPlaying: Boolean,
     recentTracks: List<TrackItem>,
     isLoading: Boolean,
     isLoadingMore: Boolean,
@@ -2462,6 +2473,7 @@ private fun HomeNdhvplayView(
     onOpenSearch: () -> Unit,
     authUser: AuthUserUi?,
     onOpenSettings: () -> Unit,
+    onTogglePlay: () -> Unit,
     onPlay: (TrackItem) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -2478,9 +2490,9 @@ private fun HomeNdhvplayView(
         }
     }
 
-    val heroEntry: Pair<String, TrackItem>? = remember(currentTrack, recentTracks, shelves) {
+    val heroEntry: Pair<String, TrackItem>? = remember(currentTrack, isPlaying, recentTracks, shelves) {
         when {
-            currentTrack?.playable == true -> "SEDANG DIPUTAR" to currentTrack
+            currentTrack?.playable == true -> (if (isPlaying) "SEDANG DIPUTAR" else "DIJEDA") to currentTrack
             recentTracks.any { it.playable } -> "TERAKHIR DIPUTAR" to recentTracks.first { it.playable }
             else -> shelves.flatMap { it.items }.firstOrNull { it.playable }?.let { "PILIHAN UTAMA" to it }
         }
@@ -2618,6 +2630,11 @@ private fun HomeNdhvplayView(
         // Large Hero / Featured Card
         if (heroEntry != null) {
             val (badgeLabel, heroItem) = heroEntry
+            val isHeroCurrent = currentTrack?.id == heroItem.id
+            val isHeroPlaying = isHeroCurrent && isPlaying
+            val handleHeroAction = {
+                if (isHeroCurrent) onTogglePlay() else onPlay(heroItem)
+            }
             item {
                 Box(
                     modifier = Modifier
@@ -2626,10 +2643,10 @@ private fun HomeNdhvplayView(
                         .height(224.dp)
                         .clip(RoundedCornerShape(22.dp))
                         .border(1.dp, AccentColor.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
-                        .clickable { onPlay(heroItem) },
+                        .clickable { handleHeroAction() },
                 ) {
                     TrackThumbnail(
-                        url = heroItem.thumbUrl,
+                        url = highResThumbUrl(heroItem.thumbUrl),
                         modifier = Modifier.fillMaxSize(),
                     )
                     Box(
@@ -2707,12 +2724,12 @@ private fun HomeNdhvplayView(
                                 .size(48.dp)
                                 .clip(CircleShape)
                                 .background(AccentColor)
-                                .clickable { onPlay(heroItem) },
+                                .clickable { handleHeroAction() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                Icons.Rounded.PlayArrow,
-                                contentDescription = "Putar",
+                                imageVector = if (isHeroPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isHeroPlaying) "Jeda" else "Putar",
                                 tint = Color.White,
                                 modifier = Modifier.size(28.dp),
                             )
@@ -2838,7 +2855,7 @@ private fun HomeNdhvplayView(
                                     .clickable { onPlay(item) },
                             ) {
                                 TrackThumbnail(
-                                    url = item.thumbUrl,
+                                    url = highResThumbUrl(item.thumbUrl),
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 Box(
@@ -3594,6 +3611,12 @@ private fun ProfileDrawerOverlay(
     onSignOut: () -> Unit,
 ) {
     val context = LocalContext.current
+    val appVersion = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: "1.2.3"
+    }
     val initial = user.name.trim().firstOrNull()?.uppercaseChar()
         ?: user.email.trim().firstOrNull()?.uppercaseChar()
         ?: 'U'
@@ -3713,7 +3736,7 @@ private fun ProfileDrawerOverlay(
             ProfileDrawerMenuRow(
                 icon = Icons.Rounded.Campaign,
                 title = "Info Terkini",
-                subtitle = "ndhvplay 1.2.2 • Cek pembaruan",
+                subtitle = "ndhvplay $appVersion • Cek pembaruan",
                 onClick = onOpenWhatsNew,
             )
             ProfileDrawerMenuRow(
@@ -4390,6 +4413,12 @@ private fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val appVersion = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: "1.2.3"
+    }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val prefs = remember { context.getSharedPreferences("ndhvplay_prefs", Context.MODE_PRIVATE) }
@@ -4399,7 +4428,7 @@ private fun SettingsScreen(
 
     var autoUpdates by remember { mutableStateOf(prefs.getBoolean("set_auto_updates", true)) }
     var updateChannel by remember { mutableStateOf(prefs.getString("set_update_channel", "Stable") ?: "Stable") }
-    var updateStatusMsg by remember { mutableStateOf("You're on the latest version (1.2.2).") }
+    var updateStatusMsg by remember { mutableStateOf("You're on the latest version ($appVersion).") }
     var whatsNewExpanded by remember { mutableStateOf(false) }
     var copiedNotice by remember { mutableStateOf(false) }
 
@@ -5011,7 +5040,7 @@ private fun SettingsScreen(
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 OutlinedButton(
-                                    onClick = { updateStatusMsg = "You're on the latest version (1.2.2)." },
+                                    onClick = { updateStatusMsg = "You're on the latest version ($appVersion)." },
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
                                     Text("Check now", color = TextPrimary)
@@ -5033,7 +5062,7 @@ private fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "What's new in 1.2.2",
+                                    text = "What's new in $appVersion",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = TextPrimary,
                                 )
@@ -5057,13 +5086,13 @@ private fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("ndhvplay 1.2.2", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = TextPrimary)
+                                    Text("ndhvplay $appVersion", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = TextPrimary)
                                     Text("A fast, native YouTube Music client.", style = MaterialTheme.typography.bodySmall, color = TextDim)
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 OutlinedButton(
                                     onClick = {
-                                        clipboard.setText(AnnotatedString("ndhvplay 1.2.2 (Android arm64-v8a)"))
+                                        clipboard.setText(AnnotatedString("ndhvplay $appVersion (Android arm64-v8a)"))
                                         copiedNotice = true
                                     },
                                     shape = RoundedCornerShape(8.dp),
@@ -5690,6 +5719,7 @@ private fun PlayerSlider(
 private fun MutedVideoPlayer(
     url: String,
     userAgent: String,
+    thumbUrl: String?,
     isPlaying: Boolean,
     positionMs: Long,
     modifier: Modifier = Modifier,
@@ -5697,6 +5727,8 @@ private fun MutedVideoPlayer(
     val context = LocalContext.current
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var prepared by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var videoRendering by remember { mutableStateOf(false) }
     var lastSeekWallMs by remember { mutableLongStateOf(0L) }
     var prevAudioPosMs by remember { mutableLongStateOf(-1L) }
     val latestPosMs by rememberUpdatedState(positionMs)
@@ -5704,12 +5736,15 @@ private fun MutedVideoPlayer(
 
     DisposableEffect(url) {
         prepared = false
+        isBuffering = true
+        videoRendering = false
         lastSeekWallMs = 0L
         prevAudioPosMs = -1L
         val mp = MediaPlayer()
         mediaPlayer = mp
         onDispose {
             prepared = false
+            videoRendering = false
             mediaPlayer = null
             runCatching { mp.release() }
         }
@@ -5724,19 +5759,20 @@ private fun MutedVideoPlayer(
         }
     }
 
-    LaunchedEffect(prepared, positionMs) {
+    LaunchedEffect(prepared, isBuffering, positionMs) {
         val mp = mediaPlayer ?: return@LaunchedEffect
         if (!prepared) return@LaunchedEffect
         val userJumped = prevAudioPosMs >= 0L && kotlin.math.abs(positionMs - prevAudioPosMs) > 2500L
         prevAudioPosMs = positionMs
+        if (isBuffering && !userJumped) return@LaunchedEffect
         val now = System.currentTimeMillis()
         runCatching {
             val diff = kotlin.math.abs(mp.currentPosition.toLong() - positionMs)
-            if (userJumped || (diff > 3000L && now - lastSeekWallMs > 5000L)) {
+            if (userJumped || (diff > 6000L && now - lastSeekWallMs > 12000L)) {
                 lastSeekWallMs = now
-                val target = positionMs + 180L
+                val target = positionMs
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    mp.seekTo(target, MediaPlayer.SEEK_CLOSEST)
+                    mp.seekTo(target, MediaPlayer.SEEK_PREVIOUS_SYNC)
                 } else {
                     mp.seekTo(target.toInt())
                 }
@@ -5744,59 +5780,66 @@ private fun MutedVideoPlayer(
         }
     }
 
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            TextureView(ctx).apply {
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
-                        val mp = mediaPlayer ?: return
-                        runCatching {
-                            mp.reset()
-                            val headers = if (userAgent.isNotEmpty()) mapOf("User-Agent" to userAgent) else emptyMap()
-                            mp.setDataSource(context, Uri.parse(url), headers)
-                            mp.setSurface(Surface(st))
-                            mp.setVolume(0f, 0f)
-                            mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT)
-                            mp.setOnInfoListener { infoMp, what, _ ->
-                                if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END && prepared) {
-                                    val target = latestPosMs + 180L
-                                    lastSeekWallMs = System.currentTimeMillis()
-                                    runCatching {
+    Box(modifier = modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                            val mp = mediaPlayer ?: return
+                            runCatching {
+                                mp.reset()
+                                val headers = if (userAgent.isNotEmpty()) mapOf("User-Agent" to userAgent) else emptyMap()
+                                mp.setDataSource(context, Uri.parse(url), headers)
+                                mp.setSurface(Surface(st))
+                                mp.setVolume(0f, 0f)
+                                mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT)
+                                mp.setOnInfoListener { _, what, _ ->
+                                    when (what) {
+                                        MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
+                                            videoRendering = true
+                                            isBuffering = false
+                                        }
+                                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> isBuffering = true
+                                        MediaPlayer.MEDIA_INFO_BUFFERING_END -> isBuffering = false
+                                    }
+                                    false
+                                }
+                                mp.setOnPreparedListener { readyMp ->
+                                    prepared = true
+                                    isBuffering = false
+                                    readyMp.setVolume(0f, 0f)
+                                    val target = latestPosMs
+                                    if (target > 2000L) {
+                                        lastSeekWallMs = System.currentTimeMillis()
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                            infoMp.seekTo(target, MediaPlayer.SEEK_CLOSEST)
+                                            readyMp.seekTo(target, MediaPlayer.SEEK_PREVIOUS_SYNC)
                                         } else {
-                                            infoMp.seekTo(target.toInt())
+                                            readyMp.seekTo(target.toInt())
                                         }
                                     }
+                                    if (latestIsPlaying) readyMp.start()
                                 }
-                                false
+                                mp.prepareAsync()
                             }
-                            mp.setOnPreparedListener { readyMp ->
-                                prepared = true
-                                readyMp.setVolume(0f, 0f)
-                                lastSeekWallMs = System.currentTimeMillis()
-                                val target = latestPosMs + 220L
-                                if (target > 220L) {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                        readyMp.seekTo(target, MediaPlayer.SEEK_CLOSEST)
-                                    } else {
-                                        readyMp.seekTo(target.toInt())
-                                    }
-                                }
-                                if (latestIsPlaying) readyMp.start()
-                            }
-                            mp.prepareAsync()
                         }
-                    }
 
-                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
-                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
-                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                    }
                 }
-            }
-        },
-    )
+            },
+        )
+        if (!videoRendering && thumbUrl != null) {
+            TrackThumbnail(
+                url = thumbUrl,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
 }
 
 @Composable
@@ -6028,6 +6071,7 @@ private fun NowPlayingScreen(
                         MutedVideoPlayer(
                             url = videoStream.url,
                             userAgent = videoStream.userAgent,
+                            thumbUrl = highResThumbUrl(track.thumbUrl),
                             isPlaying = isPlaying,
                             positionMs = positionMs,
                             modifier = if (showLyrics) {
