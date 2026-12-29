@@ -13,8 +13,8 @@ android {
         applicationId = "com.ndhvplay.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.1"
+        versionCode = 5
+        versionName = "1.3.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

@@ -179,6 +179,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -315,6 +316,14 @@ private enum class NowPlayingTheme(val id: String, val label: String, val desc: 
     ColorfulVocals("colorful_vocals", "Colorful Vocals", "Warna vokal mengikuti warna sampul"),
     AppleMusic("apple_music", "Apple Music", "Gaya Apple Music dengan teks putih bersih"),
     Material3("material_3", "Material 3", "Warna tonal dinamis dari sampul album"),
+}
+private enum class LyricStylePreset(val id: String, val label: String, val author: String) {
+    Classic("classic", "Classic", "ndhvplay"),
+    AppleMusic("apple_music", "Apple Music", "tposejank"),
+    LyricGlow("lyric_glow", "Lyric Glow", "MatiuxXcd"),
+    Burn("burn", "Burn", "semicolonhope"),
+    OpacityKaraoke("opacity_karaoke", "Opacity Karaoke", "semicolonhope"),
+    Spotlight("spotlight", "Spotlight", "boidushya"),
 }
 private enum class SearchFilter(val label: String) {
     All("All"),
@@ -1146,6 +1155,7 @@ private fun NdhvplayApp(dataDir: String, language: String) {
     var recentTracks by remember { mutableStateOf(loadRecentTracks(appContext)) }
     var playlists by remember { mutableStateOf(loadPlaylists(appContext)) }
     var npThemeId by remember { mutableStateOf(prefs.getString("set_np_theme", "default") ?: "default") }
+    var lyricStyleId by remember { mutableStateOf(prefs.getString("set_lyric_style", "classic") ?: "classic") }
 
     LaunchedEffect(authUser?.id) {
         if (authUser != null) {
@@ -2077,6 +2087,11 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                     npThemeId = themeId
                     prefs.edit().putString("set_np_theme", themeId).apply()
                 },
+                lyricStyleId = lyricStyleId,
+                onSelectLyricStyle = { styleId ->
+                    lyricStyleId = styleId
+                    prefs.edit().putString("set_lyric_style", styleId).apply()
+                },
                 onVolumeChange = { v ->
                     volume = v
                     core.setVolume(v)
@@ -2136,6 +2151,11 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                     onSelectNpTheme = { themeId ->
                         npThemeId = themeId
                         prefs.edit().putString("set_np_theme", themeId).apply()
+                    },
+                    lyricStyleId = lyricStyleId,
+                    onSelectLyricStyle = { styleId ->
+                        lyricStyleId = styleId
+                        prefs.edit().putString("set_lyric_style", styleId).apply()
                     },
                     lyricSources = lyricSources,
                     selectedLyricIdx = selectedLyricIdx,
@@ -4487,6 +4507,8 @@ private fun SettingsScreen(
     songsPlayedCount: Int,
     npThemeId: String,
     onSelectNpTheme: (String) -> Unit,
+    lyricStyleId: String,
+    onSelectLyricStyle: (String) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onApplySettings: (String) -> Unit,
     onOpenAuth: () -> Unit,
@@ -4873,6 +4895,40 @@ private fun SettingsScreen(
                         }
                     }
                     SettingsCategory.Lyrics -> {
+                        SettingsCardGroup(title = "Gaya Lirik (Lyrics Style)") {
+                            LyricStylePreset.entries.forEachIndexed { idx, style ->
+                                if (idx > 0) HorizontalDivider(color = Hairline)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectLyricStyle(style.id) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                        Text(
+                                            text = style.label,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = TextPrimary,
+                                        )
+                                        Text(
+                                            text = style.author,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextDim,
+                                        )
+                                    }
+                                    if (lyricStyleId == style.id) {
+                                        Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = "Aktif",
+                                            tint = AccentColor,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         SettingsCardGroup(title = "Lyrics") {
                             SettingsToggleRow(
                                 title = "Auto-scroll lyrics",
@@ -4886,7 +4942,7 @@ private fun SettingsScreen(
                             HorizontalDivider(color = Hairline)
                             SettingsInfoRow(
                                 title = "Providers",
-                                subtitle = "Better Lyrics API: LRCLIB, QQ, KuGou and Better Lyrics TTML",
+                                subtitle = "Better Lyrics API: LRCLIB, Unison, NetEase & YouTube Music",
                             )
                         }
                     }
@@ -5962,6 +6018,8 @@ private fun NowPlayingScreen(
     track: TrackItem,
     npThemeId: String,
     onSelectNpTheme: (String) -> Unit,
+    lyricStyleId: String,
+    onSelectLyricStyle: (String) -> Unit,
     lyricSources: List<LyricSourceUi>,
     selectedLyricIdx: Int,
     onSelectLyricSource: (Int) -> Unit,
@@ -5995,6 +6053,9 @@ private fun NowPlayingScreen(
     var showThemeStrip by remember { mutableStateOf(false) }
     val activeNpTheme = remember(npThemeId) {
         NowPlayingTheme.entries.firstOrNull { it.id == npThemeId } ?: NowPlayingTheme.Default
+    }
+    val activeLyricStyle = remember(lyricStyleId) {
+        LyricStylePreset.entries.firstOrNull { it.id == lyricStyleId } ?: LyricStylePreset.Classic
     }
     var isSeeking by remember { mutableStateOf(false) }
     var seekFraction by remember { mutableFloatStateOf(0f) }
@@ -6244,24 +6305,46 @@ private fun NowPlayingScreen(
             }
 
             AnimatedVisibility(visible = showThemeStrip) {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(NowPlayingTheme.entries.size) { idx ->
-                        val theme = NowPlayingTheme.entries[idx]
-                        val isSelected = theme == activeNpTheme
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { onSelectNpTheme(theme.id) },
-                            label = { Text(theme.label, fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = if (themeAccentColor == Color.White) Color.White else themeAccentColor,
-                                selectedLabelColor = if (themeAccentColor == Color.White) Color.Black else Color.White,
-                                containerColor = SurfaceCard.copy(alpha = 0.78f),
-                                labelColor = TextDim,
-                            ),
-                        )
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp)) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(NowPlayingTheme.entries.size) { idx ->
+                            val theme = NowPlayingTheme.entries[idx]
+                            val isSelected = theme == activeNpTheme
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectNpTheme(theme.id) },
+                                label = { Text(theme.label, fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = if (themeAccentColor == Color.White) Color.White else themeAccentColor,
+                                    selectedLabelColor = if (themeAccentColor == Color.White) Color.Black else Color.White,
+                                    containerColor = SurfaceCard.copy(alpha = 0.78f),
+                                    labelColor = TextDim,
+                                ),
+                            )
+                        }
+                    }
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(LyricStylePreset.entries.size) { idx ->
+                            val style = LyricStylePreset.entries[idx]
+                            val isSelected = style == activeLyricStyle
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectLyricStyle(style.id) },
+                                label = { Text("Lirik: ${style.label}", fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AccentColor,
+                                    selectedLabelColor = Color.White,
+                                    containerColor = SurfaceGlass.copy(alpha = 0.85f),
+                                    labelColor = TextDim,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -6441,6 +6524,26 @@ private fun NowPlayingScreen(
                                 animationSpec = tween(durationMillis = 195),
                                 label = "lyricColor",
                             )
+                            val singingColor = when (activeLyricStyle) {
+                                LyricStylePreset.Burn -> Color(0xFFFF6B2B)
+                                LyricStylePreset.AppleMusic, LyricStylePreset.OpacityKaraoke -> Color.White
+                                else -> themeAccentColor
+                            }
+                            val activeShadow = when (activeLyricStyle) {
+                                LyricStylePreset.LyricGlow -> Shadow(
+                                    color = themeAccentColor.copy(alpha = 0.8f),
+                                    blurRadius = 18f,
+                                )
+                                LyricStylePreset.Burn -> Shadow(
+                                    color = Color(0xFFFF5722).copy(alpha = 0.85f),
+                                    blurRadius = 16f,
+                                )
+                                LyricStylePreset.Spotlight -> Shadow(
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    blurRadius = 14f,
+                                )
+                                else -> null
+                            }
                             val rendered = if (isActive && line.parts.isNotEmpty()) {
                                 buildAnnotatedString {
                                     line.parts.forEachIndexed { pIdx, part ->
@@ -6450,14 +6553,22 @@ private fun NowPlayingScreen(
                                         val partEndMs = if (part.durMs > 0L) part.startMs + part.durMs else nextStart
                                         val sung = lyricPosMs >= part.startMs
                                         val singingNow = lyricPosMs >= part.startMs && lyricPosMs < partEndMs
+                                        val wordColor = when (activeLyricStyle) {
+                                            LyricStylePreset.OpacityKaraoke -> when {
+                                                singingNow || sung -> Color.White
+                                                else -> Color.White.copy(alpha = 0.28f)
+                                            }
+                                            else -> when {
+                                                singingNow -> singingColor
+                                                sung -> TextPrimary
+                                                else -> TextDim.copy(alpha = 0.55f)
+                                            }
+                                        }
                                         withStyle(
                                             SpanStyle(
-                                                color = when {
-                                                    singingNow -> themeAccentColor
-                                                    sung -> TextPrimary
-                                                    else -> TextDim.copy(alpha = 0.55f)
-                                                },
+                                                color = wordColor,
                                                 fontWeight = if (sung) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                shadow = if (singingNow) activeShadow else null,
                                             ),
                                         ) {
                                             append(part.text)
@@ -6470,6 +6581,7 @@ private fun NowPlayingScreen(
                                         SpanStyle(
                                             color = animColor.copy(alpha = animAlpha),
                                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                            shadow = if (isActive) activeShadow else null,
                                         ),
                                     ) {
                                         append(line.text)
@@ -6484,9 +6596,23 @@ private fun NowPlayingScreen(
                                         scaleY = animScale
                                         transformOrigin = TransformOrigin(0f, 0.5f)
                                     }
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .then(
+                                        if (isActive && activeLyricStyle == LyricStylePreset.Spotlight) {
+                                            Modifier.background(
+                                                Brush.horizontalGradient(
+                                                    colors = listOf(
+                                                        themeAccentColor.copy(alpha = 0.18f),
+                                                        Color.Transparent,
+                                                    ),
+                                                ),
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                     .clickable(enabled = synced) { onSeek(line.startMs) }
-                                    .padding(vertical = 2.dp),
+                                    .padding(horizontal = if (isActive && activeLyricStyle == LyricStylePreset.Spotlight) 8.dp else 0.dp, vertical = 2.dp),
                             ) {
                                 Text(
                                     text = rendered,
