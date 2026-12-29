@@ -16,7 +16,11 @@ export function Hero({ os, release }: HeroProps) {
         ? "Download for macOS"
         : os === "linux"
           ? "Download for Linux"
-          : "Download";
+          : os === "android"
+            ? "Download for Android"
+            : os === "ios"
+              ? "Download for iOS"
+              : "Download";
 
   return (
     <section id="top" className="border-b border-white/[0.08] pt-28 pb-16 sm:pt-36 sm:pb-24">

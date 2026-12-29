@@ -1,39 +1,51 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { GitHubApiPayload } from "@/app/api/github/route";
 
-export type DesktopOS = "windows" | "macos" | "linux" | null;
+export type DesktopOS = "windows" | "macos" | "linux" | "android" | "ios" | null;
 
 export interface ReleaseInfo {
   tag: string | null;
   date: string | null;
   windowsUrl: string;
   windowsSize: string;
+  windowsTag: string | null;
   macosUrl: string;
   macosSize: string;
+  macosTag: string | null;
   linuxUrl: string;
+  linuxTag: string | null;
+  androidUrl: string;
+  androidSize: string;
+  androidTag: string | null;
+  iosUrl: string;
+  iosSize: string;
+  iosTag: string | null;
+  iosAvailable: boolean;
 }
 
 const REPO = "chikalnadhiv/ndhvplay";
-const LATEST_FALLBACK = `https://github.com/${REPO}/releases/latest`;
-
-interface GitHubAsset {
-  name: string;
-  browser_download_url: string;
-  size: number;
-}
+const RELEASES_FALLBACK = `https://github.com/${REPO}/releases`;
 
 export function useDesktopOS(): DesktopOS {
   const [os, setOs] = useState<DesktopOS>(null);
 
   useEffect(() => {
+    const rawUA = navigator.userAgent || "";
     const ua =
       (navigator as Navigator & { userAgentData?: { platform?: string } })
         .userAgentData?.platform ||
       navigator.platform ||
-      navigator.userAgent;
-    if (/iPhone|iPad|Android/i.test(navigator.userAgent)) {
-      setOs(null);
+      rawUA;
+
+    if (/Android/i.test(rawUA)) {
+      setOs("android");
+    } else if (
+      /iPhone|iPad|iPod/i.test(rawUA) ||
+      (/Macintosh/i.test(rawUA) && navigator.maxTouchPoints > 1)
+    ) {
+      setOs("ios");
     } else if (/mac/i.test(ua)) {
       setOs("macos");
     } else if (/win/i.test(ua)) {
@@ -51,65 +63,56 @@ export function useGitHubData(os: DesktopOS) {
   const [release, setRelease] = useState<ReleaseInfo>({
     tag: null,
     date: null,
-    windowsUrl: LATEST_FALLBACK,
+    windowsUrl: RELEASES_FALLBACK,
     windowsSize: "Installer",
-    macosUrl: LATEST_FALLBACK,
+    windowsTag: null,
+    macosUrl: RELEASES_FALLBACK,
     macosSize: "Disk image",
-    linuxUrl: LATEST_FALLBACK,
+    macosTag: null,
+    linuxUrl: RELEASES_FALLBACK,
+    linuxTag: null,
+    androidUrl: RELEASES_FALLBACK,
+    androidSize: "APK",
+    androidTag: null,
+    iosUrl: RELEASES_FALLBACK,
+    iosSize: "IPA",
+    iosTag: null,
+    iosAvailable: false,
   });
 
   useEffect(() => {
     let active = true;
 
-    fetch(`https://api.github.com/repos/${REPO}`, {
-      headers: { Accept: "application/vnd.github+json" },
-    })
+    fetch("/api/github")
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-      .then((data) => {
-        if (active && typeof data.stargazers_count === "number") {
-          setStars(data.stargazers_count);
+      .then((data: GitHubApiPayload) => {
+        if (!active) return;
+
+        if (typeof data.stars === "number") {
+          setStars(data.stars);
         }
-      })
-      .catch(() => {});
 
-    fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
-      headers: { Accept: "application/vnd.github+json" },
-    })
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-      .then((rel) => {
-        if (!active || !rel?.tag_name) return;
-        const assets: GitHubAsset[] = rel.assets || [];
-        const find = (re: RegExp) => {
-          const hits = assets.filter((a) => re.test(a.name));
-          return hits.find((a) => a.name.startsWith("ndhvplay")) || hits[0];
-        };
-
-        const winX86 = find(/setup-[\d.]+\.exe$/i);
-        const winArm = find(/setup-[\d.]+-arm64\.exe$/i);
-        const macArm = find(/setup-[\d.]+-macos-aarch64\.dmg$/i);
-        const macX86 = find(/setup-[\d.]+-macos-x86_64\.dmg$/i);
-
-        const d = rel.published_at ? new Date(rel.published_at) : null;
-        const formattedDate =
-          d && !isNaN(d.getTime())
-            ? d.toLocaleDateString("en-US", {
-                month: "long",
-                day: "numeric",
-                year: "numeric",
-              })
-            : null;
-
-        const fmtSize = (file?: GitHubAsset, fallback?: string) =>
-          file ? `${(file.size / 1048576).toFixed(1)} MB` : fallback || "";
+        const rel = data.release;
+        if (!rel) return;
 
         setRelease({
-          tag: rel.tag_name,
-          date: formattedDate,
-          windowsUrl: winX86?.browser_download_url || LATEST_FALLBACK,
-          windowsSize: fmtSize(winX86, "Installer"),
-          macosUrl: macArm?.browser_download_url || LATEST_FALLBACK,
-          macosSize: fmtSize(macArm, "Disk image"),
-          linuxUrl: LATEST_FALLBACK,
+          tag: rel.tag,
+          date: rel.date,
+          windowsUrl: rel.windowsUrl,
+          windowsSize: rel.windowsSize,
+          windowsTag: rel.windowsTag,
+          macosUrl: rel.macosUrl,
+          macosSize: rel.macosSize,
+          macosTag: rel.macosTag,
+          linuxUrl: rel.linuxUrl,
+          linuxTag: rel.linuxTag,
+          androidUrl: rel.androidUrl,
+          androidSize: rel.androidSize,
+          androidTag: rel.androidTag,
+          iosUrl: rel.iosUrl,
+          iosSize: rel.iosSize,
+          iosTag: rel.iosTag,
+          iosAvailable: rel.iosAvailable,
         });
 
         const navWithUAD = navigator as Navigator & {
@@ -123,18 +126,18 @@ export function useGitHubData(os: DesktopOS) {
           ?.getHighEntropyValues?.(["architecture"])
           .then((h) => {
             if (!active) return;
-            if (os === "windows" && h.architecture === "arm" && winArm) {
+            if (os === "windows" && h.architecture === "arm" && rel.windowsArmUrl) {
               setRelease((prev) => ({
                 ...prev,
-                windowsUrl: winArm.browser_download_url,
-                windowsSize: fmtSize(winArm, "Installer"),
+                windowsUrl: rel.windowsArmUrl!,
+                windowsSize: rel.windowsArmSize,
               }));
             }
-            if (os === "macos" && h.architecture === "x86" && macX86) {
+            if (os === "macos" && h.architecture === "x86" && rel.macosX86Url) {
               setRelease((prev) => ({
                 ...prev,
-                macosUrl: macX86.browser_download_url,
-                macosSize: fmtSize(macX86, "Disk image"),
+                macosUrl: rel.macosX86Url!,
+                macosSize: rel.macosX86Size,
               }));
             }
           })

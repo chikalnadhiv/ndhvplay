@@ -1,7 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, Monitor, Laptop, Terminal, ArrowUpRight } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Monitor,
+  Laptop,
+  Terminal,
+  Smartphone,
+  ArrowUpRight,
+} from "lucide-react";
 import type { DesktopOS, ReleaseInfo } from "@/lib/github";
 
 interface DownloadSectionProps {
@@ -25,27 +33,69 @@ export function DownloadSection({ os, release }: DownloadSectionProps) {
     }
   };
 
-  const platforms = [
+  const desktopPlatforms = [
     {
       id: "windows" as const,
       name: "Windows",
       href: release.windowsUrl,
-      meta: `${release.windowsSize} · x64 and ARM64`,
+      meta: [
+        release.windowsTag,
+        release.windowsSize,
+        "x64 and ARM64",
+      ]
+        .filter(Boolean)
+        .join(" · "),
       icon: Monitor,
     },
     {
       id: "macos" as const,
       name: "macOS",
       href: release.macosUrl,
-      meta: `${release.macosSize} · Apple Silicon & Intel`,
+      meta: [
+        release.macosTag,
+        release.macosSize,
+        "Apple Silicon & Intel",
+      ]
+        .filter(Boolean)
+        .join(" · "),
       icon: Laptop,
     },
     {
       id: "linux" as const,
       name: "Linux",
       href: release.linuxUrl,
-      meta: "x86_64 · .deb, .rpm, Arch, AppImage",
+      meta: [
+        release.linuxTag,
+        "x86_64 · .deb, .rpm, Arch, AppImage",
+      ]
+        .filter(Boolean)
+        .join(" · "),
       icon: Terminal,
+    },
+  ];
+
+  const mobilePlatforms = [
+    {
+      id: "android" as const,
+      name: "Android",
+      href: release.androidUrl,
+      meta: [release.androidTag, release.androidSize, "APK · Android 8.0+"]
+        .filter(Boolean)
+        .join(" · "),
+      icon: Smartphone,
+      available: true,
+    },
+    {
+      id: "ios" as const,
+      name: "iOS",
+      href: release.iosUrl,
+      meta: release.iosAvailable
+        ? [release.iosTag, release.iosSize, "IPA · iPhone & iPad"]
+            .filter(Boolean)
+            .join(" · ")
+        : "IPA · iPhone & iPad · Coming soon",
+      icon: Smartphone,
+      available: release.iosAvailable,
     },
   ];
 
@@ -74,7 +124,7 @@ export function DownloadSection({ os, release }: DownloadSectionProps) {
             </div>
 
             <a
-              href="https://github.com/chikalnadhiv/ndhvplay/releases/latest"
+              href="https://github.com/chikalnadhiv/ndhvplay/releases"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-[#d4d4d8] hover:text-white"
@@ -85,7 +135,7 @@ export function DownloadSection({ os, release }: DownloadSectionProps) {
           </div>
 
           <div className="mt-8 grid gap-3 sm:grid-cols-3">
-            {platforms.map((p) => {
+            {desktopPlatforms.map((p) => {
               const Icon = p.icon;
               const isYours = os === p.id;
               return (
@@ -111,6 +161,52 @@ export function DownloadSection({ os, release }: DownloadSectionProps) {
                         Detected
                       </span>
                     )}
+                  </div>
+                  <div className="mt-6">
+                    <div className="font-display text-base font-semibold text-white">
+                      {p.name}
+                    </div>
+                    <div className="mt-0.5 font-mono text-xs text-[#71717a]">
+                      {p.meta}
+                    </div>
+                  </div>
+                </a>
+              );
+            })}
+          </div>
+
+          {/* Mobile platforms */}
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {mobilePlatforms.map((p) => {
+              const Icon = p.icon;
+              const isYours = os === p.id;
+              return (
+                <a
+                  key={p.id}
+                  href={p.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`flex flex-col justify-between rounded-lg border p-5 transition ${
+                    isYours
+                      ? "border-[#ef4444] bg-[#ef4444]/10"
+                      : "border-white/[0.08] bg-[#09090b] hover:border-white/25"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <Icon
+                      className={`h-5 w-5 ${
+                        isYours ? "text-[#ef4444]" : "text-[#a1a1aa]"
+                      }`}
+                    />
+                    {isYours ? (
+                      <span className="font-mono text-[10px] font-semibold tracking-wider text-[#ef4444] uppercase">
+                        Detected
+                      </span>
+                    ) : !p.available ? (
+                      <span className="font-mono text-[10px] font-semibold tracking-wider text-[#71717a] uppercase">
+                        Soon
+                      </span>
+                    ) : null}
                   </div>
                   <div className="mt-6">
                     <div className="font-display text-base font-semibold text-white">

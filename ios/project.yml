@@ -1,0 +1,43 @@
+name: ndhvplay
+options:
+  bundleIdPrefix: com.ndhvplay
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.0"
+
+settings:
+  base:
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    SWIFT_VERSION: "5.9"
+
+targets:
+  ndhvplay:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: ndhvplay
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ndhvplay.app
+        INFOPLIST_FILE: ndhvplay/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: ndhvplay/Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(PROJECT_DIR)/../include"
+        LIBRARY_SEARCH_PATHS[sdk=iphoneos*]:
+          - "$(PROJECT_DIR)/Frameworks/device"
+        LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]:
+          - "$(PROJECT_DIR)/Frameworks/sim"
+        OTHER_LDFLAGS:
+          - "-lndhvplay"
+        ENABLE_BITCODE: NO
+    dependencies:
+      - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework
+      - sdk: CoreAudio.framework
+      - sdk: MediaPlayer.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: CFNetwork.framework
