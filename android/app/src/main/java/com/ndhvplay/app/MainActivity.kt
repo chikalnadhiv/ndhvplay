@@ -1504,10 +1504,13 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                         "LyricsTranslated" -> {
                             val data = ev.getJSONObject("data")
                             if (data.optString("video_id") == currentTrack?.id) {
-                                isTranslating = false
                                 val arr = data.optJSONArray("lines") ?: JSONArray()
-                                translatedLyrics = (0 until arr.length()).map { idx ->
+                                val parsed = (0 until arr.length()).map { idx ->
                                     if (arr.isNull(idx)) null else arr.optString(idx).takeIf { it.isNotEmpty() && it != "null" }
+                                }
+                                if (parsed.any { !it.isNullOrBlank() }) {
+                                    isTranslating = false
+                                    translatedLyrics = parsed
                                 }
                             }
                         }
@@ -2069,6 +2072,25 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                 },
                 onBack = { showSettings = false },
             )
+        }
+
+        LaunchedEffect(isTranslating, translateTarget, selectedLyricIdx, currentTrack?.id) {
+            val target = translateTarget
+            val trackId = currentTrack?.id
+            if (!isTranslating || target == null || trackId == null) return@LaunchedEffect
+            delay(2500)
+            if (!isTranslating || translateTarget != target || currentTrack?.id != trackId) return@LaunchedEffect
+            val src = lyricSources.getOrNull(selectedLyricIdx) ?: return@LaunchedEffect
+            val rawLines = src.lines.map { it.text }
+            val fallback = withContext(Dispatchers.IO) {
+                translateLinesFallback(rawLines, target)
+            }
+            if (translateTarget == target && currentTrack?.id == trackId) {
+                if (fallback.any { !it.isNullOrBlank() }) {
+                    translatedLyrics = fallback
+                }
+                isTranslating = false
+            }
         }
 
         LaunchedEffect(showNowPlaying, showSettings, showProfileDrawer, showListenTogether) {
@@ -5856,7 +5878,12 @@ private fun MutedVideoPlayer(
 
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
-                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                            if (!videoRendering) {
+                                videoRendering = true
+                                isBuffering = false
+                            }
+                        }
                     }
                 }
             },
@@ -6084,7 +6111,9 @@ private fun NowPlayingScreen(
                     modifier = if (showLyrics) {
                         Modifier
                             .fillMaxWidth()
-                            .padding(top = 6.dp, bottom = 4.dp)
+                            .height(186.dp)
+                            .padding(top = 6.dp, bottom = 6.dp)
+                            .clip(RoundedCornerShape(14.dp))
                     } else {
                         Modifier
                             .weight(1f)
@@ -6107,9 +6136,7 @@ private fun NowPlayingScreen(
                             positionMs = positionMs,
                             modifier = if (showLyrics) {
                                 Modifier
-                                    .fillMaxWidth()
-                                    .sizeIn(maxHeight = 200.dp)
-                                    .aspectRatio(ratio)
+                                    .fillMaxSize()
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Color.Black)
                             } else {
@@ -6121,15 +6148,16 @@ private fun NowPlayingScreen(
                             },
                         )
                     } else {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = if (showLyrics) Modifier.fillMaxSize() else Modifier,
+                            contentAlignment = Alignment.Center,
+                        ) {
                             TrackThumbnail(
                                 url = highResThumbUrl(track.thumbUrl),
                                 contentScale = if (track.thumbUrl?.contains("ytimg.com") == true) ContentScale.Fit else ContentScale.Crop,
                                 modifier = if (showLyrics) {
                                     Modifier
-                                        .fillMaxWidth()
-                                        .sizeIn(maxHeight = 180.dp)
-                                        .aspectRatio(16f / 9f)
+                                        .fillMaxSize()
                                         .clip(RoundedCornerShape(14.dp))
                                 } else {
                                     Modifier
@@ -6536,6 +6564,46 @@ private fun AddToPlaylistDialog(
             }
         },
     )
+}
+
+private fun translateLinesFallback(lines: List<String>, targetLang: String): List<String?> {
+    if (lines.isEmpty()) return emptyList()
+    val result = MutableList<String?>(lines.size) { null }
+    val chunkIndices = lines.indices.filter { lines[it].isNotBlank() }.chunked(12)
+    for (chunk in chunkIndices) {
+        runCatching {
+            val joined = chunk.joinToString("\n") { lines[it].replace("\n", " ") }
+            val encoded = java.net.URLEncoder.encode(joined, "UTF-8")
+            val apiUrl = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$encoded"
+            val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            if (conn.responseCode == 200) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val root = JSONArray(body)
+                val segments = root.optJSONArray(0) ?: JSONArray()
+                val combined = StringBuilder()
+                for (i in 0 until segments.length()) {
+                    val seg = segments.optJSONArray(i) ?: continue
+                    combined.append(seg.optString(0))
+                }
+                val translatedParts = combined.toString().split("\n")
+                if (translatedParts.size == chunk.size) {
+                    chunk.forEachIndexed { pos, lineIdx ->
+                        result[lineIdx] = translatedParts[pos].trim().takeIf { it.isNotEmpty() }
+                    }
+                } else {
+                    chunk.forEachIndexed { pos, lineIdx ->
+                        result[lineIdx] = translatedParts.getOrNull(pos)?.trim()?.takeIf { it.isNotEmpty() }
+                    }
+                }
+            }
+        }
+    }
+    return result
 }
 
 @Composable
