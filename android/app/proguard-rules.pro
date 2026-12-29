@@ -5,8 +5,10 @@
 # Keep JNA & native bindings
 -keep class com.sun.jna.** { *; }
 -keepclassmembers class * extends com.sun.jna.** { *; }
--keepclassmembers class com.ndhvplay.app.NdhvplayCore* { *; }
--keep class com.ndhvplay.app.NdhvplayCore$* { *; }
+-keep interface * extends com.sun.jna.Library { *; }
+-keep class com.ndhvplay.app.NdhvplayAndroidBridge { *; }
+-keep interface com.ndhvplay.app.NdhvplayNative { *; }
+-keep class com.ndhvplay.app.NdhvplayCore** { *; }
 
 # Keep Android entry points & WorkManager
 -keep public class com.ndhvplay.app.MainActivity
