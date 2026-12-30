@@ -417,6 +417,128 @@ pub fn sign_out(base_url: &str, session: &Session) {
     });
 }
 
+pub fn oauth_start_url(
+    base_url: &str,
+    provider: &str,
+    platform: &str,
+    port: Option<u16>,
+    device_id: Option<&str>,
+) -> String {
+    let base = site_auth_api_url().unwrap_or_else(|| base_url.trim_end_matches('/').to_owned());
+    let mut url = format!("{}/oauth/{}?platform={}", base.trim_end_matches('/'), provider, platform);
+    if let Some(p) = port {
+        url.push_str(&format!("&port={p}"));
+    }
+    if let Some(d) = device_id.filter(|s| !s.is_empty()) {
+        if let Ok(mut parsed) = url::Url::parse(&url) {
+            parsed.query_pairs_mut().append_pair("deviceId", d);
+            return parsed.to_string();
+        }
+    }
+    url
+}
+
+fn open_system_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("Unsupported platform".to_owned())
+}
+
+pub fn oauth_sign_in(base_url: &str, provider: &str) -> Result<Session, String> {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+
+    let url = oauth_start_url(base_url, provider, "desktop", Some(port), None);
+    open_system_browser(&url)?;
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                if !path.starts_with("/callback") {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                    continue;
+                }
+                let parsed = url::Url::parse(&format!("http://127.0.0.1{path}")).map_err(|e| e.to_string())?;
+                let mut token = None;
+                let mut id = None;
+                let mut name = None;
+                let mut email = None;
+                for (k, v) in parsed.query_pairs() {
+                    match k.as_ref() {
+                        "token" => token = Some(v.into_owned()),
+                        "id" => id = Some(v.into_owned()),
+                        "name" => name = Some(v.into_owned()),
+                        "email" => email = Some(v.into_owned()),
+                        _ => {}
+                    }
+                }
+                let html = "<html><body style='font-family:sans-serif;background:#0c0a0e;color:#f4f1f8;text-align:center;padding:48px'><h2>Login Berhasil</h2><p>Silakan tutup tab ini dan kembali ke aplikasi ndhvplay.</p></body></html>";
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    html.len(),
+                    html
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let (Some(token), Some(id), Some(email)) = (token, id, email) else {
+                    return Err("Data login OAuth tidak lengkap".to_owned());
+                };
+                return Ok(Session {
+                    token: Some(token),
+                    cookie: None,
+                    user: User {
+                        id,
+                        name: name.unwrap_or_else(|| email.clone()),
+                        email,
+                    },
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() > deadline {
+                    return Err("Waktu login OAuth habis".to_owned());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

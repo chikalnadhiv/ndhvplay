@@ -405,6 +405,26 @@ impl CoreSession {
         crate::auth::clear_session(&self.data_dir);
     }
 
+    pub fn auth_oauth_url_json(&self, provider: &str, device_id: &str) -> String {
+        let Some(base_url) = crate::auth::base_url() else {
+            return serde_json::json!({ "ok": false, "error": "Auth is not configured" }).to_string();
+        };
+        let url = crate::auth::oauth_start_url(&base_url, provider, "android", None, Some(device_id));
+        serde_json::json!({ "ok": true, "url": url }).to_string()
+    }
+
+    pub fn auth_save_oauth_json(&self, token: String, id: String, name: String, email: String) -> String {
+        let session = crate::auth::Session {
+            token: Some(token),
+            cookie: None,
+            user: crate::auth::User { id, name, email },
+        };
+        if let Err(e) = crate::auth::save_session(&self.data_dir, &session) {
+            return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string();
+        }
+        serde_json::json!({ "ok": true, "user": session.user }).to_string()
+    }
+
     fn sync_endpoint(&self) -> Option<String> {
         let raw = std::env::var("NDHVPLAY_AUTH_API_URL")
             .ok()
@@ -1040,6 +1060,36 @@ pub mod ffi {
         if let Some(s) = unsafe { session.as_ref() } {
             s.auth_sign_out();
         }
+    }
+
+    /// Returns the OAuth browser URL for `provider` ("google" or "facebook"). Caller must free with [`ndhvplay_free_string`].
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ndhvplay_auth_oauth_url_json(
+        session: *mut CoreSession,
+        provider: *const c_char,
+        device_id: *const c_char,
+    ) -> *mut c_char {
+        let Some(s) = (unsafe { session.as_ref() }) else { return std::ptr::null_mut() };
+        let p = unsafe { cstr_to_str(provider) }.unwrap_or("google");
+        let dev = unsafe { cstr_to_str(device_id) }.unwrap_or_default();
+        to_c_string(s.auth_oauth_url_json(p, dev))
+    }
+
+    /// Saves an OAuth session received from the `ndhvplay://auth` deep link. Caller must free with [`ndhvplay_free_string`].
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ndhvplay_auth_save_oauth_json(
+        session: *mut CoreSession,
+        token: *const c_char,
+        id: *const c_char,
+        name: *const c_char,
+        email: *const c_char,
+    ) -> *mut c_char {
+        let Some(s) = (unsafe { session.as_ref() }) else { return std::ptr::null_mut() };
+        let tok = unsafe { cstr_to_str(token) }.unwrap_or_default().to_owned();
+        let uid = unsafe { cstr_to_str(id) }.unwrap_or_default().to_owned();
+        let uname = unsafe { cstr_to_str(name) }.unwrap_or_default().to_owned();
+        let uemail = unsafe { cstr_to_str(email) }.unwrap_or_default().to_owned();
+        to_c_string(s.auth_save_oauth_json(tok, uid, uname, uemail))
     }
 
     /// Pulls synced user data JSON from the backend. Caller must free with [`ndhvplay_free_string`].

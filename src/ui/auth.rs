@@ -155,6 +155,25 @@ impl State {
             ctx.request_repaint();
         });
     }
+
+    fn submit_oauth(&mut self, ctx: &egui::Context, provider: &'static str) {
+        if self.busy {
+            return;
+        }
+        let Some(url) = self.base_url.clone() else {
+            self.error = Some(crate::tr!("auth-error-not-configured").to_owned());
+            return;
+        };
+        self.busy = true;
+        self.error = None;
+        let slot = Arc::clone(&self.pending);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let res = auth::oauth_sign_in(&url, provider);
+            *slot.lock().unwrap() = Some(Pending::SignedIn(res));
+            ctx.request_repaint();
+        });
+    }
 }
 
 pub(super) fn gate(app: &mut App, ui: &mut Ui, screen: egui::Rect, now: f64) {
@@ -268,6 +287,31 @@ pub(super) fn gate(app: &mut App, ui: &mut Ui, screen: egui::Rect, now: f64) {
                     if primary_submit_button(ui, label, app.auth.busy) {
                         submit = true;
                     }
+
+                    ui.add_space(16.0);
+                    ui.horizontal(|ui| {
+                        let line_w = ((ui.available_width() - 120.0) * 0.5).max(16.0);
+                        let (r1, _) = ui.allocate_exact_size(vec2(line_w, 12.0), Sense::hover());
+                        ui.painter().line_segment([egui::pos2(r1.left(), r1.center().y), egui::pos2(r1.right(), r1.center().y)], egui::Stroke::new(1.0, theme::glass(0.12)));
+                        ui.label(RichText::new("atau masuk dengan").font(theme::regular(11.5)).color(theme::text_faint()));
+                        let (r2, _) = ui.allocate_exact_size(vec2(line_w, 12.0), Sense::hover());
+                        ui.painter().line_segment([egui::pos2(r2.left(), r2.center().y), egui::pos2(r2.right(), r2.center().y)], egui::Stroke::new(1.0, theme::glass(0.12)));
+                    });
+                    ui.add_space(12.0);
+                    let mut oauth_provider: Option<&'static str> = None;
+                    ui.horizontal(|ui| {
+                        let btn_w = (ui.available_width() - 10.0) * 0.5;
+                        if oauth_button(ui, btn_w, "Google", app.auth.busy) {
+                            oauth_provider = Some("google");
+                        }
+                        ui.add_space(10.0);
+                        if oauth_button(ui, btn_w, "Facebook", app.auth.busy) {
+                            oauth_provider = Some("facebook");
+                        }
+                    });
+                    if let Some(p) = oauth_provider {
+                        app.auth.submit_oauth(&ctx, p);
+                    }
                 });
         });
 
@@ -315,6 +359,26 @@ fn primary_submit_button(ui: &mut Ui, label: &str, busy: bool) -> bool {
         theme::on_text(),
     );
     resp.clicked()
+}
+
+fn oauth_button(ui: &mut Ui, width: f32, label: &str, busy: bool) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
+    let resp = widgets::named(
+        ui.interact(rect, ui.scope_id().with(("oauth", label)), Sense::click()),
+        label,
+    )
+    .on_hover_cursor(if busy { egui::CursorIcon::Default } else { egui::CursorIcon::PointingHand });
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && !busy, 0.12);
+    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08 + 0.05 * h));
+    ui.painter().rect_stroke(rect, theme::corner(10.0), egui::Stroke::new(1.0, theme::glass(0.14)), egui::StrokeKind::Inside);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        theme::semibold(13.0),
+        if busy { theme::text_faint() } else { theme::text() },
+    );
+    !busy && resp.clicked()
 }
 
 fn mode_tabs(ui: &mut Ui, mode: &mut Mode, error: &mut Option<String>, busy: bool) {

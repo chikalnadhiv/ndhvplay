@@ -418,6 +418,8 @@ private val NdhvplayColorScheme = darkColorScheme(
     onSurfaceVariant = TextDim,
 )
 
+private var pendingOAuthUri by mutableStateOf<Uri?>(null)
+
 class MainActivity : ComponentActivity() {
     private fun verifyReleaseIntegrity(): Boolean {
         if (BuildConfig.DEBUG) return true
@@ -441,11 +443,22 @@ class MainActivity : ComponentActivity() {
         return hex == expectedSha256
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.takeIf { it.scheme == "ndhvplay" && it.host == "auth" }?.let {
+            pendingOAuthUri = it
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!verifyReleaseIntegrity()) {
             finishAffinity()
             return
+        }
+        intent?.data?.takeIf { it.scheme == "ndhvplay" && it.host == "auth" }?.let {
+            pendingOAuthUri = it
         }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -1112,6 +1125,31 @@ private fun NdhvplayApp(dataDir: String, language: String) {
     var listeningStats by remember { mutableStateOf(loadListeningStats(appContext)) }
     var showAuthGate by remember { mutableStateOf(false) }
     var authGateMandatory by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingOAuthUri) {
+        val uri = pendingOAuthUri ?: return@LaunchedEffect
+        pendingOAuthUri = null
+        val tok = uri.getQueryParameter("token").orEmpty()
+        val uid = uri.getQueryParameter("id").orEmpty()
+        val uname = uri.getQueryParameter("name").orEmpty()
+        val uemail = uri.getQueryParameter("email").orEmpty()
+        if (tok.isNotEmpty() && uid.isNotEmpty() && uemail.isNotEmpty()) {
+            val savedRaw = withContext(Dispatchers.IO) {
+                core.authSaveOAuthJson(tok, uid, uname.ifEmpty { uemail }, uemail)
+            }
+            val savedObj = savedRaw?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (savedObj?.optBoolean("ok", false) == true) {
+                val u = savedObj.optJSONObject("user")
+                authUser = AuthUserUi(
+                    id = u?.optString("id", uid) ?: uid,
+                    name = u?.optString("name", uname) ?: uname,
+                    email = u?.optString("email", uemail) ?: uemail,
+                )
+                showAuthGate = false
+                authGateMandatory = false
+            }
+        }
+    }
 
     var pendingUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var latestCheckText by remember { mutableStateOf("Anda menggunakan versi terbaru ($currentAppVersion).") }
@@ -2411,6 +2449,18 @@ private fun NdhvplayApp(dataDir: String, language: String) {
                 },
                 onSignUp = { name, email, password ->
                     withContext(Dispatchers.IO) { core.authSignUpJson(name, email, password, deviceId) }
+                },
+                onOAuth = { provider ->
+                    val raw = withContext(Dispatchers.IO) { core.authOAuthUrlJson(provider, deviceId) }
+                    val obj = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    val url = obj?.optString("url").orEmpty()
+                    if (url.isNotEmpty()) {
+                        runCatching {
+                            appContext.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }
                 },
                 onAuthenticated = { user ->
                     authUser = user
@@ -5484,6 +5534,7 @@ private fun AuthGateDialog(
     songsPlayedCount: Int,
     onSignIn: suspend (String, String) -> String?,
     onSignUp: suspend (String, String, String) -> String?,
+    onOAuth: suspend (String) -> Unit,
     onAuthenticated: (AuthUserUi) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -5725,6 +5776,42 @@ private fun AuthGateDialog(
                         text = if (isRegister) "Buat Akun" else "Masuk",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = Hairline)
+                    Text(
+                        text = "  atau masuk dengan  ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextDim,
+                    )
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = Hairline)
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { scope.launch { onOAuth("google") } },
+                        enabled = !busy,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(44.dp),
+                    ) {
+                        Text("Google", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = { scope.launch { onOAuth("facebook") } },
+                        enabled = !busy,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(44.dp),
+                    ) {
+                        Text("Facebook", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                    }
                 }
 
                 if (!mandatory) {

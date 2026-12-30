@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getNeonAuthBaseUrl, getPool } from "@/lib/db";
+import { getPool } from "@/lib/db";
+import { resolveSessionFromRequest } from "@/lib/oauth-session";
 
 interface AuthenticatedUser {
   id: string;
@@ -7,20 +8,9 @@ interface AuthenticatedUser {
 }
 
 async function resolveSessionUser(request: Request): Promise<AuthenticatedUser | null> {
-  const baseUrl = getNeonAuthBaseUrl();
-  if (!baseUrl) return null;
-
-  const headers: Record<string, string> = {};
-  const auth = request.headers.get("authorization");
-  const cookie = request.headers.get("cookie");
-  if (auth) headers["Authorization"] = auth;
-  if (cookie) headers["Cookie"] = cookie;
-  if (!auth && !cookie) return null;
-
-  const res = await fetch(`${baseUrl}/get-session`, { headers });
-  if (!res.ok) return null;
-  const data = (await res.json().catch(() => null)) as { user?: AuthenticatedUser } | null;
-  return data?.user?.id ? data.user : null;
+  const resolved = await resolveSessionFromRequest(request);
+  if (!resolved || !resolved.ok) return null;
+  return resolved.session.user;
 }
 
 async function ensureSyncTable() {

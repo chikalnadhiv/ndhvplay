@@ -30,6 +30,8 @@ internal interface NdhvplayNative : Library {
     fun ndhvplay_auth_sign_up_json(session: Pointer?, name: String, email: String, password: String, deviceId: String): Pointer?
     fun ndhvplay_auth_verify_json(session: Pointer?): Pointer?
     fun ndhvplay_auth_sign_out(session: Pointer?)
+    fun ndhvplay_auth_oauth_url_json(session: Pointer?, provider: String, deviceId: String): Pointer?
+    fun ndhvplay_auth_save_oauth_json(session: Pointer?, token: String, id: String, name: String, email: String): Pointer?
     fun ndhvplay_user_sync_pull_json(session: Pointer?): Pointer?
     fun ndhvplay_user_sync_push_json(session: Pointer?, payloadJson: String): Pointer?
     fun ndhvplay_jam_start_json(session: Pointer?, name: String): Pointer?
@@ -102,6 +104,10 @@ class NdhvplayCore(
         takeString(native.ndhvplay_auth_sign_up_json(session, name, email, password, deviceId))
     fun authVerifyJson(): String? = takeString(native.ndhvplay_auth_verify_json(session))
     fun authSignOut() = native.ndhvplay_auth_sign_out(session)
+    fun authOAuthUrlJson(provider: String, deviceId: String = ""): String? =
+        takeString(native.ndhvplay_auth_oauth_url_json(session, provider, deviceId))
+    fun authSaveOAuthJson(token: String, id: String, name: String, email: String): String? =
+        takeString(native.ndhvplay_auth_save_oauth_json(session, token, id, name, email))
     fun userSyncPullJson(): String? = takeString(native.ndhvplay_user_sync_pull_json(session))
     fun userSyncPushJson(payloadJson: String): String? =
         takeString(native.ndhvplay_user_sync_push_json(session, payloadJson))

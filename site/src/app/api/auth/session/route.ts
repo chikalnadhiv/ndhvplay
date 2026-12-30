@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
-import { getNeonAuthBaseUrl, getPool } from "@/lib/db";
+import { getNeonAuthBaseUrl } from "@/lib/db";
 import { buildAuthHeaders } from "@/lib/neon-auth";
+import {
+  deleteOAuthSession,
+  extractBearerToken,
+  resolveSessionFromRequest,
+} from "@/lib/oauth-session";
 
 function forwardClientAuth(request: Request): Record<string, string> {
   const headers: Record<string, string> = {};
@@ -13,47 +18,20 @@ function forwardClientAuth(request: Request): Record<string, string> {
 
 export async function GET(request: Request) {
   try {
-    const baseUrl = getNeonAuthBaseUrl();
-    if (!baseUrl) {
-      return NextResponse.json(
-        { error: "NEON_AUTH_BASE_URL is not configured" },
-        { status: 500 }
-      );
-    }
-
-    const res = await fetch(`${baseUrl}/get-session`, {
-      method: "GET",
-      headers: buildAuthHeaders(baseUrl, forwardClientAuth(request)),
-    });
-
-    if (res.status === 401 || res.status === 403) {
-      return NextResponse.json(null, { status: res.status });
-    }
-    if (!res.ok) {
-      return NextResponse.json(
-        { error: "Session verification failed" },
-        { status: res.status }
-      );
-    }
-
-    const data = await res.json().catch(() => null);
-    if (!data?.user?.id) {
+    const resolved = await resolveSessionFromRequest(request);
+    if (!resolved) {
       return NextResponse.json(null, { status: 200 });
     }
-
-    const pool = getPool();
-    const { rows } = await pool.query(
-      `SELECT COALESCE(banned, false) AS banned FROM neon_auth."user" WHERE id = $1 LIMIT 1`,
-      [data.user.id]
-    );
-    if (rows[0]?.banned) {
+    if (!resolved.ok) {
+      if (resolved.status === 401) {
+        return NextResponse.json(null, { status: 401 });
+      }
       return NextResponse.json(
-        { error: "Account has been deactivated by an administrator." },
-        { status: 403 }
+        { error: resolved.error },
+        { status: resolved.status }
       );
     }
-
-    return NextResponse.json(data);
+    return NextResponse.json(resolved.session);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Session verification error";
@@ -63,15 +41,18 @@ export async function GET(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const baseUrl = getNeonAuthBaseUrl();
-    if (!baseUrl) {
-      return NextResponse.json({ ok: true });
+    const bearer = extractBearerToken(request);
+    if (bearer) {
+      await deleteOAuthSession(bearer).catch(() => {});
     }
-    await fetch(`${baseUrl}/sign-out`, {
-      method: "POST",
-      headers: buildAuthHeaders(baseUrl, forwardClientAuth(request)),
-      body: JSON.stringify({}),
-    }).catch(() => {});
+    const baseUrl = getNeonAuthBaseUrl();
+    if (baseUrl) {
+      await fetch(`${baseUrl}/sign-out`, {
+        method: "POST",
+        headers: buildAuthHeaders(baseUrl, forwardClientAuth(request)),
+        body: JSON.stringify({}),
+      }).catch(() => {});
+    }
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ ok: true });
